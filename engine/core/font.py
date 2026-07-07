@@ -1,0 +1,308 @@
+"""RGSS Font class — font for text rendering on bitmaps.
+
+Per the RGSS3 manual: ``Font`` is a property of ``Bitmap``. It holds a name
+(possibly an array of fallback names), size, bold/italic/outline/shadow flags,
+a color, and an outline color. Class-level defaults (``Font.default_*``) are
+used when a new Font is created without explicit values.
+
+The transpiler emits ``font.size()`` for reads and ``font.size = x`` for
+writes. To support both, Font stores property values in ``_data`` and uses
+``__getattr__`` (returning callable wrappers for reads) + ``__setattr__``
+(redirecting property writes to ``_data``). ``font.size`` reads are routed
+by the transpiler to ``len(font)``, so ``__len__`` returns the size.
+
+SDL2_ttf is used for actual text rendering (see ``Bitmap.draw_text``).
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import sdl2
+import sdl2.sdlttf as sdlttf
+
+from ..builtin import Color
+
+# Track TTF init state.
+_ttf_initialized = False
+
+# Cache of opened TTF fonts: (name, size, bold, italic) -> sdl2.ext.Font
+_font_cache: dict[tuple, Any] = {}
+
+# Search paths for font files (Windows Fonts dir + game Fonts folder).
+_FONT_SEARCH_PATHS: list[str] = [
+    os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts"),
+    "Fonts",
+    "unpacked_game/Fonts",
+]
+
+
+def _ensure_ttf() -> None:
+    """Initialize SDL2_ttf once."""
+    global _ttf_initialized
+    if not _ttf_initialized:
+        sdlttf.TTF_Init()
+        _ttf_initialized = True
+
+
+def _resolve_font_file(name: str) -> str | None:
+    """Find a font file for *name* on disk.
+
+    Tries exact match, then common extensions (``.ttf``, ``.ttc``, ``.otf``),
+    case-insensitively, in each search path.
+    """
+    for d in _FONT_SEARCH_PATHS:
+        if not os.path.isdir(d):
+            continue
+        # Exact match
+        cand = os.path.join(d, name)
+        if os.path.isfile(cand):
+            return cand
+        # Try extensions
+        for ext in (".ttf", ".ttc", ".otf", ".fon"):
+            cand = os.path.join(d, name + ext)
+            if os.path.isfile(cand):
+                return cand
+        # Case-insensitive search
+        target = name.lower()
+        for fn in os.listdir(d):
+            base = os.path.splitext(fn)[0]
+            if base.lower() == target:
+                return os.path.join(d, fn)
+    return None
+
+
+def _make_callable(value: Any) -> Any:
+    """Wrap a non-callable value so ``value()`` returns *value*.
+
+    Mirrors the helper in ``engine.rgss.functions``. Used so transpiled
+    ``font.color()`` reads work on plain Color/int/bool values.
+    """
+    if callable(value):
+        return value
+    base = type(value)
+    if base is type(None):
+        return _CallableNone
+    if base is bool:
+        return _CallableBool(value)
+    try:
+        return type("_C", (base,), {"__call__": lambda self, *a, **k: value})(value)
+    except (TypeError, ValueError):
+        return lambda *a, _v=value, **k: _v
+
+
+class _CallableNoneType:
+    """Callable None proxy."""
+
+    __bool__ = lambda self: False
+    __eq__ = lambda self, other: other is None
+    __ne__ = lambda self, other: other is not None
+    __hash__ = lambda self: hash(None)
+    __repr__ = lambda self: "None"
+    __call__ = lambda self, *a, **k: None
+
+
+_CallableNone = _CallableNoneType()
+
+
+class _CallableBool:
+    """Callable bool proxy (bool can't be subclassed)."""
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: Any) -> None:
+        self._value = bool(value)
+
+    def __call__(self, *a: Any, **k: Any) -> bool:
+        return self._value
+
+    def __bool__(self) -> bool:
+        return self._value
+
+    def __eq__(self, other: Any) -> bool:
+        return self._value == other
+
+    def __ne__(self, other: Any) -> bool:
+        return self._value != other
+
+    def __hash__(self) -> int:
+        return hash(self._value)
+
+    def __repr__(self) -> str:
+        return repr(self._value)
+
+
+class Font:
+    """RGSS Font — text font for ``Bitmap#draw_text``.
+
+    Properties (per manual): ``name``, ``size``, ``bold``, ``italic``,
+    ``outline``, ``shadow``, ``color``, ``out_color``.
+    Class defaults: ``Font.default_name``, ``default_size``, etc.
+    """
+
+    # --- Class-level defaults (read via Font.default_* static methods) ---
+    _default_name: list = ["Meiryo", "MS Gothic", "MS Mincho", "Verdana", "Arial", "Courier New"]
+    _default_size: int = 24
+    _default_bold: bool = False
+    _default_italic: bool = False
+    _default_outline: bool = True
+    _default_shadow: bool = False
+    _default_color: Color = None  # set after class def
+    _default_out_color: Color = None  # set after class def
+
+    def __init__(self, name: Any = None, size: Any = None) -> None:
+        # _data holds the property values; __getattr__/__setattr__ use it.
+        object.__setattr__(self, "_data", {})
+        d = self._data
+        d["name"] = list(name) if name is not None else list(Font._default_name)
+        d["size"] = int(size) if size is not None else Font._default_size
+        d["bold"] = bool(Font._default_bold)
+        d["italic"] = bool(Font._default_italic)
+        d["outline"] = bool(Font._default_outline)
+        d["shadow"] = bool(Font._default_shadow)
+        d["color"] = (
+            Color(255, 255, 255, 255)
+            if Font._default_color is None
+            else Color(Font._default_color)
+        )
+        d["out_color"] = (
+            Color(0, 0, 0, 128)
+            if Font._default_out_color is None
+            else Color(Font._default_out_color)
+        )
+
+    # --- Property access via __getattr__ / __setattr__ ---
+    # The transpiler emits ``font.prop()`` for reads and ``font.prop = x``
+    # for writes. Writes go to _data; reads return callable wrappers.
+
+    def __getattr__(self, name: str) -> Any:
+        """Return a callable wrapper for a property in ``_data``.
+
+        Only called when normal attribute lookup fails (i.e. the name is a
+        Font property stored in ``_data``, not a real method/attr).
+        """
+        data = self.__dict__.get("_data", {})
+        if name in data:
+            return _make_callable(data[name])
+        raise AttributeError(
+            f"{type(self).__name__!r} object has no attribute {name!r}"
+        )
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        """Redirect property writes to ``_data``; underscore attrs to normal."""
+        if name.startswith("_"):
+            object.__setattr__(self, name, value)
+        else:
+            self._data[name] = value
+
+    def __len__(self) -> int:
+        """``len(font)`` returns the font size (transpiler routes ``.size`` → ``len``)."""
+        return self._data.get("size", 0)
+
+    # --- Class methods ---
+
+    @staticmethod
+    def exist_is(name: str) -> bool:
+        """Ruby ``Font.exist?`` — true if the font file exists on disk."""
+        n = str(name)
+        # Accept a single name or first of an array
+        if isinstance(name, (list, tuple)) and name:
+            n = str(name[0])
+        return _resolve_font_file(n) is not None
+
+    # --- Class default properties (read-only, accessed as Font.default_*) ---
+
+    @staticmethod
+    def default_name() -> list:
+        return Font._default_name
+
+    @staticmethod
+    def default_size() -> int:
+        return Font._default_size
+
+    @staticmethod
+    def default_bold() -> bool:
+        return Font._default_bold
+
+    @staticmethod
+    def default_italic() -> bool:
+        return Font._default_italic
+
+    @staticmethod
+    def default_shadow() -> bool:
+        return Font._default_shadow
+
+    @staticmethod
+    def default_outline() -> bool:
+        return Font._default_outline
+
+    @staticmethod
+    def default_color() -> Color:
+        return Font._default_color
+
+    @staticmethod
+    def default_out_color() -> Color:
+        return Font._default_out_color
+
+    # --- TTF font opening (used by Bitmap.draw_text) ---
+
+    def _open_ttf(self) -> Any:
+        """Open (or fetch cached) SDL2_ttf font for this Font's settings.
+
+        Tries each name in ``self.name`` (array) until one is found.
+        Returns an ``sdl2.ext.Font`` or ``None`` if no font could be opened.
+        """
+        _ensure_ttf()
+        names = self._data["name"]
+        if isinstance(names, str):
+            names = [names]
+        size = max(1, int(self._data["size"]))
+        bold = 1 if self._data["bold"] else 0
+        italic = 1 if self._data["italic"] else 0
+        key = (None, size, bold, italic)
+        for n in names:
+            path = _resolve_font_file(str(n))
+            if path is None:
+                continue
+            key = (path, size, bold, italic)
+            if key in _font_cache:
+                return _font_cache[key]
+            try:
+                font = sdlttf.TTF_OpenFont(path.encode("utf-8"), size)
+                if font:
+                    sdlttf.TTF_SetFontStyle(
+                        font,
+                        (sdlttf.TTF_STYLE_BOLD if bold else 0)
+                        | (sdlttf.TTF_STYLE_ITALIC if italic else 0),
+                    )
+                    _font_cache[key] = font
+                    return font
+            except Exception:
+                continue
+        # Fallback: try common Japanese fonts (for Japanese games that
+        # specify Verdana/Arial which lack Japanese glyphs)
+        for n in ["meiryo", "msgothic", "msmincho", "YuGothic", "arial", "verdana"]:
+            path = _resolve_font_file(n)
+            if path:
+                key = (path, size, bold, italic)
+                if key in _font_cache:
+                    return _font_cache[key]
+                try:
+                    font = sdlttf.TTF_OpenFont(path.encode("utf-8"), size)
+                    if font:
+                        sdlttf.TTF_SetFontStyle(
+                            font,
+                            (sdlttf.TTF_STYLE_BOLD if bold else 0)
+                            | (sdlttf.TTF_STYLE_ITALIC if italic else 0),
+                        )
+                        _font_cache[key] = font
+                        return font
+                except Exception:
+                    pass
+        return None
+
+
+# Set default colors after class definition (Color must exist).
+Font._default_color = Color(255, 255, 255, 255)
+Font._default_out_color = Color(0, 0, 0, 128)

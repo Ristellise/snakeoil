@@ -1,0 +1,134 @@
+"""Crash logging for the SnakeOil engine.
+
+Writes errors to ``crash.log`` (and stderr) with timestamps, full tracebacks,
+and local variables from each stack frame. Used by ``main.py`` (script load
+failures) and ``rgss_main`` (runtime errors in the game loop).
+
+The log is overwritten on each engine start so it always reflects the latest
+run.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import traceback
+from datetime import datetime
+from types import TracebackType
+from typing import Any
+
+LOG_PATH = "crash.log"
+_started = False
+
+# Max characters to show for a single local variable's repr.
+# Large objects (bitmaps, game state) would flood the log otherwise.
+_MAX_REPR_LEN = 200
+# Max number of locals to show per frame (skips noisy frames with many locals).
+_MAX_LOCALS_PER_FRAME = 30
+
+
+def start_log() -> None:
+    """Begin a fresh crash log with a timestamped header."""
+    global _started
+    _started = True
+    with open(LOG_PATH, "w", encoding="utf-8") as f:
+        f.write(f"=== SnakeOil crash log — {datetime.now():%Y-%m-%d %H:%M:%S} ===\n")
+
+
+def _safe_repr(value: Any) -> str:
+    """Repr a value, truncating long output and swallowing repr errors."""
+    try:
+        r = repr(value)
+    except Exception as e:
+        return f"<repr failed: {e!r}>"
+    if len(r) > _MAX_REPR_LEN:
+        r = r[:_MAX_REPR_LEN] + "…"
+    return r
+
+
+def _format_frame_locals(tb: TracebackType | None) -> str:
+    """Build a string listing locals for each frame in the traceback.
+
+    Skips frames with no locals or more than ``_MAX_LOCALS_PER_FRAME`` locals
+    (to avoid flooding on huge namespace frames like the shared script scope).
+    """
+    lines: list[str] = []
+    seen: set[int] = set()
+    frame = tb.tb_frame if tb is not None else None
+    depth = 0
+    while frame is not None and depth < 50:
+        fid = id(frame)
+        if fid in seen:
+            break
+        seen.add(fid)
+        locs = frame.f_locals
+        co = frame.f_code
+        # Skip frames with too many locals — EXCEPT transpiled script
+        # frames (filename starts with 'game_data' or is '<string>'),
+        # which are the most useful for debugging.
+        fname = co.co_filename
+        is_transpiled = fname == "<string>" or fname.startswith("game_data")
+        max_locals = 9999 if is_transpiled else _MAX_LOCALS_PER_FRAME
+        if len(locs) <= max_locals and locs:
+            lines.append(
+                f"    [{co.co_filename}:{frame.f_lineno}] {co.co_name} locals:"
+            )
+            for key in sorted(locs):
+                # Skip dunder/private noise
+                if key.startswith("__"):
+                    continue
+                val = locs[key]
+                # In transpiled frames (shared namespace), skip modules and
+                # bare functions — they're engine plumbing, not game state.
+                # Keep data values (ints, strings, lists, objects).
+                if is_transpiled:
+                    import types as _types
+
+                    if isinstance(val, _types.ModuleType):
+                        continue
+                    # Skip plain functions/classmethods (engine helpers)
+                    if isinstance(val, _types.FunctionType) and not key.startswith(
+                        ("$", "g.")
+                    ):
+                        continue
+                    if isinstance(val, (classmethod, staticmethod)):
+                        continue
+                    # Skip _base_* reopen bases (engine plumbing)
+                    if key.startswith("_base_"):
+                        continue
+                    # Skip classes (game classes are defined in namespace)
+                    if isinstance(val, type):
+                        continue
+                lines.append(f"        {key} = {_safe_repr(val)}")
+        frame = frame.f_back
+        depth += 1
+    return "\n".join(lines) if lines else ""
+
+
+def log_exception(context: str, exc: BaseException, *, to_stderr: bool = True) -> None:
+    """Log an exception with full traceback and frame locals.
+
+    *context* is a short label (e.g. ``"load 005_DataManager.py"``).
+    """
+    if not _started:
+        start_log()
+    tb_str = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    locals_str = _format_frame_locals(exc.__traceback__)
+    entry = f"\n--- [{datetime.now():%H:%M:%S}] {context} ---\n{tb_str}"
+    if locals_str:
+        entry += f"\n  Frame locals:\n{locals_str}\n"
+    with open(LOG_PATH, "a", encoding="utf-8") as f:
+        f.write(entry)
+    if to_stderr:
+        sys.stderr.write(entry)
+
+
+def log_message(msg: str, *, to_stderr: bool = False) -> None:
+    """Log a plain message line."""
+    if not _started:
+        start_log()
+    line = f"[{datetime.now():%H:%M:%S}] {msg}\n"
+    with open(LOG_PATH, "a", encoding="utf-8") as f:
+        f.write(line)
+    if to_stderr:
+        sys.stderr.write(line)

@@ -1,0 +1,27 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Game data (copyrighted / large — not committed)
+_full_game/
+unpacked_game/
+tests/
+
+# Extracted RGSS3 helpfile (large reference)
+.tmp/
+
+# Runtime artifacts
+crash.log
+debug_stub.log
+
+# Temp test files
+ttest.rb
+ttest_except.py
+tmp-rgss3a-unpack.py
