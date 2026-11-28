@@ -101,7 +101,7 @@ def maybe_render_foot_shadow(
         sw = max(16, int(dst_w * 0.94 * scale))
         sh = max(8, int(sw * 0.45))
         sx = dst_x + (dst_w - sw) // 2
-        sy = dst_y + dst_h + jump_h - sh // 2 + 2
+        sy = dst_y + dst_h + jump_h - sh // 2 - 2
         sdl2.SDL_SetTextureAlphaMod(tex, int(opacity * scale))
         sdl2.SDL_RenderCopy(sdlr, tex, None, sdl2.SDL_Rect(sx, sy, sw, sh))
         return
@@ -115,6 +115,6 @@ def maybe_render_foot_shadow(
         sw = max(24, int(dst_w * 0.85))
         sh = max(10, int(sw * 0.34))
         sx = dst_x + (dst_w - sw) // 2
-        sy = dst_y + dst_h - sh // 2 + 2
+        sy = dst_y + dst_h - sh // 2 - 2
         sdl2.SDL_SetTextureAlphaMod(tex, opacity)
         sdl2.SDL_RenderCopy(sdlr, tex, None, sdl2.SDL_Rect(sx, sy, sw, sh))
