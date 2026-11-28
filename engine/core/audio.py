@@ -32,14 +32,9 @@ from sdl2 import sdlmixer as _mix
 _MIX_MAX_VOLUME = 128
 
 #: Master volume in decibels (attenuation from full).
-#: -12 dB ≈ 25% linear amplitude. Human hearing is logarithmic, so dB
-#: scaling feels natural: -6 dB sounds "half as loud", -12 dB "a quarter".
-_MASTER_VOLUME_DB = -12.0
-
-#: Per-channel volume curve exponent. RGSS3 volume is 0–100 linear, but
-#: human loudness perception is logarithmic. A power curve (v^2) maps
-#: linear sliders to perceptual loudness: vol=50 → 25% perceived.
-_VOLUME_CURVE = 2.0
+#: -6 dB ≈ 50% linear amplitude, applied uniformly in ``_scale_volume`` to
+#: both Music (BGM/ME) and Chunk channels (SE/BGS).
+_MASTER_VOLUME_DB = -6.0
 
 #: Channel group reserved for BGS playback.
 _BGS_GROUP = 0
@@ -128,9 +123,10 @@ def init() -> None:
     # Reserve channel 0 for BGS.
     _mix.Mix_ReserveChannels(1)
 
-    # Set master volume — scales ALL audio output (music + channels).
-    # Specified in dB, converted to linear for SDL_mixer.
-    _mix.Mix_MasterVolume(int(_db_to_linear(_MASTER_VOLUME_DB) * _MIX_MAX_VOLUME))
+    # Keep SDL_mixer's channel-only Mix_MasterVolume at full (128) so SE/BGS
+    # channels are not attenuated a second time relative to Mix_Music (BGM/ME);
+    # _scale_volume() applies _MASTER_VOLUME_DB uniformly to both.
+    _mix.Mix_MasterVolume(_MIX_MAX_VOLUME)
 
     # Set a music-finished hook so ME auto-resumes BGM.
     # Must use CFUNCTYPE to create a proper C callback.
@@ -214,19 +210,18 @@ def _db_to_linear(db: float) -> float:
     return 10.0 ** (db / 20.0)
 
 
-def _scale_volume(volume: int) -> int:
-    """Map RGSS3 volume (0–100) to SDL_mixer volume (0–128).
+def _scale_volume(volume: int | None) -> int:
+    """Map RGSS3 volume (0–100) to SDL_mixer PCM amplitude (0–128).
 
-    Applies a perceptual power curve (``v^2``) to the RGSS3 volume so
-    linear sliders feel natural, then scales by the master volume
-    (converted from dB to linear).
+    RGSS3 converts ``volume`` (0–100) to DirectSound ``2000 * log10(v/100)``
+    millibels, which equals linear PCM amplitude ``v / 100.0``.
     """
-    v = int(volume) if volume else 100
-    v = max(0, min(100, v))
-    # Perceptual curve: (v/100)^2
-    perceptual = (v / 100.0) ** _VOLUME_CURVE
+    v = 100 if volume is None else int(volume)
+    if v <= 0:
+        return 0
+    v = min(100, v)
     master = _db_to_linear(_MASTER_VOLUME_DB)
-    return int(perceptual * master * _MIX_MAX_VOLUME)
+    return round((v / 100.0) * master * _MIX_MAX_VOLUME)
 
 
 # ---------------------------------------------------------------------------
