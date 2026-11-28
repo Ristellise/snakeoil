@@ -176,14 +176,16 @@ class Input(metaclass=RubyClassMeta):
         "F9": {sdl2.SDLK_F9},
     }
 
-    # Currently-held keys (SDL2 keycodes)
-    _current_keys: set[int] = set()
-    # Keys pressed this frame (edge-triggered, cleared on next update)
-    _triggered_keys: set[int] = set()
-    # Keys repeated this frame (trigger + auto-repeat while held)
-    _repeated_keys: set[int] = set()
-    # Frames each held key has been down (for auto-repeat timing)
-    _hold_frames: dict[int, int] = {}
+    # Currently-held symbol names (e.g. "C", "DOWN", "A")
+    _current_keys: set[str] = set()
+    # Symbols pressed this frame (edge-triggered, cleared on next update)
+    _triggered_keys: set[str] = set()
+    # Symbols repeated this frame (trigger + auto-repeat while held)
+    _repeated_keys: set[str] = set()
+    # Frames each held symbol has been down (for auto-repeat timing)
+    _hold_frames: dict[str, int] = {}
+    # Physical SDL2 keycodes currently held across frames (SDL2 path)
+    _sdl_down: set[int] = set()
     # Input history for deterministic crash reproduction:
     # list of (input_frame, "press" | "release", sym_name)
     _input_frame: int = 0
@@ -191,50 +193,77 @@ class Input(metaclass=RubyClassMeta):
     _history: list[tuple[int, str, str]] = []
 
     @staticmethod
-    def _record_frame_syms(current_syms: set[str]) -> None:
-        """Record press/release transitions for deterministic TAS export."""
+    def reset_state() -> None:
+        """Reset all input tracking and history (used by tests / fresh sessions)."""
+        Input._current_keys.clear()
+        Input._triggered_keys.clear()
+        Input._repeated_keys.clear()
+        Input._hold_frames.clear()
+        Input._sdl_down.clear()
+        Input._input_frame = 0
+        Input._prev_syms.clear()
+        Input._history.clear()
+
+    @staticmethod
+    def _apply_and_record_symbols(
+        held_syms: set[str],
+        retrigger_syms: set[str] | None = None,
+    ) -> None:
+        """Unified symbol-level state machine shared by Win32, SDL2, and TAS."""
+        retrig = (retrigger_syms or set()) & held_syms
         f = Input._input_frame
-        for sym in sorted(current_syms - Input._prev_syms):
-            Input._history.append((f, "press", sym))
-        for sym in sorted(Input._prev_syms - current_syms):
+
+        # 1. Record exact frame-accurate transitions before mutating _prev_syms
+        for sym in sorted(Input._prev_syms - held_syms):
             Input._history.append((f, "release", sym))
-        Input._prev_syms = set(current_syms)
-        Input._input_frame += 1
+        for sym in sorted(retrig & Input._prev_syms):
+            Input._history.append((f, "release", sym))
+            Input._history.append((f, "press", sym))
+        for sym in sorted(held_syms - Input._prev_syms):
+            Input._history.append((f, "press", sym))
+        Input._prev_syms = set(held_syms)
+        Input._input_frame = f + 1
+
+        # 2. Advance press / trigger / repeat / hold_frames identically on all paths
+        Input._triggered_keys.clear()
+        Input._repeated_keys.clear()
+
+        for sym in list(Input._current_keys - held_syms):
+            Input._current_keys.discard(sym)
+            Input._hold_frames.pop(sym, None)
+        for sym in retrig:
+            Input._current_keys.discard(sym)
+            Input._hold_frames.pop(sym, None)
+
+        for sym in held_syms:
+            if sym not in Input._current_keys:
+                Input._current_keys.add(sym)
+                Input._triggered_keys.add(sym)
+                Input._repeated_keys.add(sym)
+                Input._hold_frames[sym] = 1
+            else:
+                hf = Input._hold_frames.get(sym, 1) + 1
+                Input._hold_frames[sym] = hf
+                if hf >= 24 and (hf - 24) % 6 == 0:
+                    Input._repeated_keys.add(sym)
 
     @staticmethod
     def export_tas_script(path: str = "crash_repro.txt") -> str:
-        """Write a deterministic TAS script reproducing all inputs up to now."""
+        """Write a frame-accurate TAS script reproducing all inputs up to now."""
         from engine.ruby.functions import get_initial_seed
 
         lines = [
-            "# Auto-generated crash reproduction TAS script",
+            "# Auto-generated frame-accurate crash reproduction TAS script",
             f"# Run with: .venv/bin/python main.py --tas {path}",
             f"seed {get_initial_seed()}",
         ]
-        # Pair each press with its release frame
-        press_start: dict[str, int] = {}
-        spans: list[tuple[int, int, str]] = []
-        for ev_frame, action, sym in Input._history:
-            if action == "press":
-                press_start[sym] = ev_frame
-            elif action == "release" and sym in press_start:
-                start_f = press_start.pop(sym)
-                spans.append((start_f, max(1, ev_frame - start_f), sym))
-        for sym, start_f in press_start.items():
-            spans.append((start_f, max(1, Input._input_frame - start_f), sym))
-        spans.sort()
-
         cur_frame = 0
-        for start_f, dur, sym in spans:
-            if start_f > cur_frame:
-                lines.append(f"wait {start_f - cur_frame}")
-                cur_frame = start_f
-            if dur == 1:
-                lines.append(f"press {sym}")
-                cur_frame += 1
-            else:
-                lines.append(f"hold {sym} {dur}")
-                cur_frame += dur
+        for ev_frame, action, sym in Input._history:
+            if ev_frame > cur_frame:
+                lines.append(f"wait {ev_frame - cur_frame}")
+                cur_frame = ev_frame
+            cmd = "down" if action == "press" else "up"
+            lines.append(f"{cmd} {sym}")
         if Input._input_frame > cur_frame:
             lines.append(f"wait {Input._input_frame - cur_frame}")
         with open(path, "w", encoding="utf-8") as f:
@@ -255,16 +284,12 @@ class Input(metaclass=RubyClassMeta):
     def update() -> None:
         """Poll key state and update trigger/repeat tracking.
 
-        Uses Win32 GetAsyncKeyState (which works regardless of window focus)
-        as the primary source. Falls back to SDL2 events if Win32 unavailable.
-        If a TAS player is active, uses scripted input instead.
+        Uses Win32 GetAsyncKeyState on Windows, SDL2 events on Linux/macOS,
+        or scripted TASPlayer events when ``--tas`` is active. All three
+        feed ``Input._apply_and_record_symbols`` for bit-identical behavior.
         """
-        Input._triggered_keys.clear()
-        Input._repeated_keys.clear()
-
         if _tas_player is not None:
             _tas_player.update()
-            Input._record_frame_syms({str(k) for k in Input._current_keys})
             # Still pump SDL2 events for window close
             for event in sdl2.ext.get_events():
                 if event.type == sdl2.SDL_QUIT:
@@ -272,32 +297,11 @@ class Input(metaclass=RubyClassMeta):
             return
 
         if _user32 is not None:
-            # --- Win32 path: poll all symbols via GetAsyncKeyState ---
-            new_pressed: set[str] = set()
-            for sym in Input._KEY_MAP:
-                if _win32_pressed(sym):
-                    new_pressed.add(sym)
+            new_pressed: set[str] = {
+                sym for sym in Input._KEY_MAP if _win32_pressed(sym)
+            }
+            Input._apply_and_record_symbols(new_pressed)
 
-            for sym in new_pressed:
-                if sym not in Input._current_keys:
-                    Input._triggered_keys.add(sym)
-                    Input._repeated_keys.add(sym)
-                    Input._hold_frames[sym] = 0
-                else:
-                    Input._hold_frames[sym] = Input._hold_frames.get(sym, 0) + 1
-                    f = Input._hold_frames[sym]
-                    if f >= 30 and (f - 30) % 6 == 0:
-                        Input._repeated_keys.add(sym)
-
-            # Keys that were pressed but no longer
-            for sym in list(Input._current_keys):
-                if sym not in new_pressed:
-                    Input._current_keys.discard(sym)
-                    Input._hold_frames.pop(sym, None)
-
-            Input._current_keys = new_pressed
-
-            # Still pump SDL2 events (for window close, etc.)
             from engine import mods
             from engine.mods.runtime import handle_sdl_event
 
@@ -309,73 +313,60 @@ class Input(metaclass=RubyClassMeta):
                     handle_sdl_event(event)
             return
 
-        # --- SDL2 fallback path ---
+        # --- SDL2 path ---
         from engine import mods
-        from engine.mods.runtime import handle_sdl_event
 
         has_mods = bool(mods.active_mods())
         events = sdl2.ext.get_events()
+        Input._process_sdl_events(events, has_mods=has_mods)
+
+    @staticmethod
+    def _process_sdl_events(events: list[Any], *, has_mods: bool = False) -> None:
+        """Process one frame of SDL2 events into the unified symbol state machine."""
+        from engine.mods.runtime import handle_sdl_event
+
+        frame_keydown_codes: set[int] = set()
         for event in events:
             if event.type == sdl2.SDL_QUIT:
                 sys.exit(0)
             if has_mods:
                 handle_sdl_event(event)
             if event.type == sdl2.SDL_KEYDOWN:
-                sym = event.key.keysym.sym
-                if sym not in Input._current_keys:
-                    Input._triggered_keys.add(sym)
-                    Input._repeated_keys.add(sym)
-                    Input._hold_frames[sym] = 0
-                Input._current_keys.add(sym)
+                if not getattr(event.key, "repeat", 0):
+                    code = int(event.key.keysym.sym)
+                    frame_keydown_codes.add(code)
+                    Input._sdl_down.add(code)
             elif event.type == sdl2.SDL_KEYUP:
-                sym = event.key.keysym.sym
-                Input._current_keys.discard(sym)
-                Input._hold_frames.pop(sym, None)
+                code = int(event.key.keysym.sym)
+                Input._sdl_down.discard(code)
 
-        # Auto-repeat: after ~30 frames held, repeat every ~6 frames
-        for sym in list(Input._current_keys):
-            Input._hold_frames[sym] = Input._hold_frames.get(sym, 0) + 1
-            f = Input._hold_frames[sym]
-            if f == 1:
-                continue  # already added as triggered
-            if f >= 30 and (f - 30) % 6 == 0:
-                Input._repeated_keys.add(sym)
-
-        # Record symbol-level state for crash repro export
-        active_syms = {
-            sym for sym in Input._KEY_MAP if Input.press(sym)
+        # Include frame_keydown_codes so a <16ms sub-frame tap (KEYDOWN + KEYUP
+        # arriving in the same poll) still registers for 1 frame and is recorded!
+        effective_codes = Input._sdl_down | frame_keydown_codes
+        held_syms = {
+            sym for sym, codes in Input._KEY_MAP.items() if codes & effective_codes
         }
-        Input._record_frame_syms(active_syms)
-
-    @staticmethod
-    def _keys_for(sym: object) -> set[int]:
-        """Get the set of SDL2 keycodes for a symbol (SDL2 fallback path)."""
-        name = Input._normalize(sym)
-        return Input._KEY_MAP.get(name, set())
+        retrigger_syms = {
+            sym
+            for sym, codes in Input._KEY_MAP.items()
+            if (codes & frame_keydown_codes) and (sym in Input._prev_syms)
+        }
+        Input._apply_and_record_symbols(held_syms, retrigger_syms)
 
     @staticmethod
     def press(sym: object) -> bool:
         """True if any key mapped to *sym* is currently held down."""
-        name = Input._normalize(sym)
-        if _user32 is not None or _tas_player is not None:
-            return name in Input._current_keys
-        return bool(Input._keys_for(sym) & Input._current_keys)
+        return Input._normalize(sym) in Input._current_keys
 
     @staticmethod
     def trigger(sym: object) -> bool:
         """True if any key mapped to *sym* was pressed this frame."""
-        name = Input._normalize(sym)
-        if _user32 is not None or _tas_player is not None:
-            return name in Input._triggered_keys
-        return bool(Input._keys_for(sym) & Input._triggered_keys)
+        return Input._normalize(sym) in Input._triggered_keys
 
     @staticmethod
     def repeat(sym: object) -> bool:
         """True if any key mapped to *sym* was pressed or auto-repeated."""
-        name = Input._normalize(sym)
-        if _user32 is not None or _tas_player is not None:
-            return name in Input._repeated_keys
-        return bool(Input._keys_for(sym) & Input._repeated_keys)
+        return Input._normalize(sym) in Input._repeated_keys
 
     @staticmethod
     def dir4() -> int:

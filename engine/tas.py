@@ -66,6 +66,12 @@ class TASPlayer:
             try:
                 if cmd == "wait":
                     frame += int(parts[1])
+                elif cmd == "down":
+                    # 0-duration event: press key on current frame without advancing frame
+                    self._add_event(frame, "press", parts[1].upper())
+                elif cmd == "up":
+                    # 0-duration event: release key on current frame without advancing frame
+                    self._add_event(frame, "release", parts[1].upper())
                 elif cmd == "press":
                     key = parts[1].upper()
                     self._add_event(frame, "press", key)
@@ -92,7 +98,15 @@ class TASPlayer:
                 elif cmd in ("exit", "quit"):
                     self._add_event(frame, "exit", "")
                 elif cmd == "seed":
-                    self._add_event(frame, "seed", parts[1])
+                    if frame == 0:
+                        # Apply initial RNG seed BEFORE game scripts load so
+                        # startup rand() calls match live gameplay bit-for-bit!
+                        from engine.ruby.functions import set_initial_seed
+
+                        set_initial_seed(int(parts[1]))
+                        print(f"[TAS] pre-boot seed {parts[1]}", file=sys.stderr)
+                    else:
+                        self._add_event(frame, "seed", parts[1])
                 elif cmd in ("teleport", "tp"):
                     # teleport <map_id> <x> <y> [dir]
                     mid = int(parts[1])
@@ -125,30 +139,25 @@ class TASPlayer:
         self._timeline.setdefault(frame, []).append((action, key))
 
     def update(self) -> None:
-        """Advance one frame, updating Input class state.
-
-        Sets ``Input._current_keys``, ``Input._triggered_keys``,
-        ``Input._repeated_keys`` (all sets of symbol strings).
-        """
-        # Import here to avoid circular import at module load time
+        """Advance one frame through ``Input._apply_and_record_symbols``."""
         from engine.core.input import Input
 
-        triggered: set[str] = set()
-        repeated: set[str] = set()
+        retrigger_syms: set[str] = set()
+        was_held = set(self._held)
 
         # Process events for this frame (releases before presses so a
-        # press on the same frame as a release re-triggers correctly)
+        # press on the same frame as a release re-triggers identically)
         events = self._timeline.get(self._frame, [])
+        released_this_frame: set[str] = set()
         for action, key in sorted(events, key=lambda e: 0 if e[0] == "release" else 1):
             if action == "press" and key not in self._held:
                 self._held.add(key)
-                triggered.add(key)
-                repeated.add(key)
-                self._hold_frames[key] = 0
+                if key in was_held and key in released_this_frame:
+                    retrigger_syms.add(key)
                 print(f"[TAS] frame {self._frame}: press {key}", file=sys.stderr)
             elif action == "release":
                 self._held.discard(key)
-                self._hold_frames.pop(key, None)
+                released_this_frame.add(key)
             elif action == "screenshot":
                 from engine.core.graphics import Graphics
 
@@ -176,20 +185,8 @@ class TASPlayer:
                     g.game_player.reserve_transfer(mid, tx, ty, tdir)
                     g.game_player.perform_transfer()
 
-        # Auto-repeat for held keys (matches engine Input timing:
-        # first repeat at hold_frames=30, then every 6 frames)
-        for key in list(self._held):
-            if key in triggered:
-                continue
-            self._hold_frames[key] = self._hold_frames.get(key, 0) + 1
-            f = self._hold_frames[key]
-            if f >= 30 and (f - 30) % 6 == 0:
-                repeated.add(key)
-
-        # Write to Input class state
-        Input._current_keys = set(self._held)
-        Input._triggered_keys = triggered
-        Input._repeated_keys = repeated
+        # Delegate press/trigger/repeat/history to the exact unified state machine
+        Input._apply_and_record_symbols(set(self._held), retrigger_syms)
 
         if self._frame >= self._max_frame and not self._finished:
             self._finished = True

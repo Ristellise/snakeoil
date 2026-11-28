@@ -340,9 +340,10 @@ def _self_ref(class_name: str) -> Any:
     return g.get(class_name, g.get(f"_base_{class_name}", object))
 
 
+import os as _os
 import random as _random
 
-_initial_seed: int = 12345
+_initial_seed: int = int.from_bytes(_os.urandom(4), "big")
 _seed: int = _initial_seed
 _random.seed(_initial_seed)
 

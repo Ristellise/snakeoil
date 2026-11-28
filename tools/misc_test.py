@@ -790,6 +790,89 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         self.assertIsNone(t[0, -1])
         self.assertIsNone(t[0, 8])
 
+    def test_tas_frame_accurate_roundtrip(self) -> None:
+        import os
+        import tempfile
+        import types
+        import sdl2
+        from engine.core.input import Input
+        from engine.ruby.functions import rand, set_initial_seed
+        from engine.tas import TASPlayer
+
+        def _mk_key(etype: int, sym: int, repeat: int = 0) -> Any:
+            ev = types.SimpleNamespace()
+            ev.type = etype
+            ev.key = types.SimpleNamespace(
+                keysym=types.SimpleNamespace(sym=sym),
+                repeat=repeat,
+            )
+            return ev
+
+        all_syms = tuple(sorted(Input._KEY_MAP.keys()))
+
+        def _snapshot() -> tuple:
+            return (
+                tuple(s for s in all_syms if Input.press(s)),
+                tuple(s for s in all_syms if Input.trigger(s)),
+                tuple(s for s in all_syms if Input.repeat(s)),
+                Input.dir4(),
+                Input.dir8(),
+                rand(100000),
+            )
+
+        # 1. Live SDL2 recording with simultaneous/overlapping/sub-frame/repeat inputs
+        Input.reset_state()
+        set_initial_seed(987654321)
+        startup_rand_live = rand(100000)
+
+        scripted_sdl: dict[int, list[Any]] = {
+            # Sub-frame tap (<16ms KEYDOWN + KEYUP in same poll)
+            5: [_mk_key(sdl2.SDL_KEYDOWN, sdl2.SDLK_z), _mk_key(sdl2.SDL_KEYUP, sdl2.SDLK_z)],
+            # Hold LSHIFT (maps to both A and SHIFT) across overlapping movements
+            10: [_mk_key(sdl2.SDL_KEYDOWN, sdl2.SDLK_LSHIFT)],
+            # Hold RIGHT long enough to trigger auto-repeat (24f, 30f, 36f)
+            12: [_mk_key(sdl2.SDL_KEYDOWN, sdl2.SDLK_RIGHT)],
+            # OS key-repeat event must not double-trigger
+            18: [_mk_key(sdl2.SDL_KEYDOWN, sdl2.SDLK_RIGHT, repeat=1)],
+            # Press 's' (maps to BOTH DOWN and Y -> diagonal dir8 == 3 while holding RIGHT+SHIFT!)
+            20: [_mk_key(sdl2.SDL_KEYDOWN, sdl2.SDLK_s)],
+            32: [_mk_key(sdl2.SDL_KEYUP, sdl2.SDLK_s)],
+            # Hold Z then release+re-press Z inside the same frame 42
+            38: [_mk_key(sdl2.SDL_KEYDOWN, sdl2.SDLK_z)],
+            42: [_mk_key(sdl2.SDL_KEYUP, sdl2.SDLK_z), _mk_key(sdl2.SDL_KEYDOWN, sdl2.SDLK_z)],
+            46: [_mk_key(sdl2.SDL_KEYUP, sdl2.SDLK_z)],
+            52: [_mk_key(sdl2.SDL_KEYUP, sdl2.SDLK_RIGHT)],
+            55: [_mk_key(sdl2.SDL_KEYUP, sdl2.SDLK_LSHIFT)],
+        }
+
+        live_frames: list[tuple] = []
+        for f in range(65):
+            Input._process_sdl_events(scripted_sdl.get(f, []))
+            live_frames.append(_snapshot())
+
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as tf:
+            tas_path = tf.name
+        try:
+            Input.export_tas_script(tas_path)
+
+            # 2. Replay through TASPlayer (including pre-boot RNG seed!)
+            Input.reset_state()
+            set_initial_seed(111)  # intentionally scramble before TASPlayer loads
+            player = TASPlayer(tas_path)
+            startup_rand_tas = rand(100000)
+            self.assertEqual(startup_rand_tas, startup_rand_live)
+
+            tas_frames: list[tuple] = []
+            for f in range(65):
+                player.update()
+                tas_frames.append(_snapshot())
+
+            self.assertEqual(tas_frames, live_frames)
+        finally:
+            Input.reset_state()
+            if os.path.exists(tas_path):
+                os.unlink(tas_path)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
