@@ -149,12 +149,33 @@ class Graphics(metaclass=_GraphicsMeta):
 
         active_elements = [e for e in _state._elements if not e.disposed()]
         active_elements.sort(key=_sort_key)
+        sdlr = _state._renderer.sdlrenderer
+        active_clip_vp: Any = None
         for element in active_elements:
             vp = getattr(element, "_viewport", None)
             if vp is not None and (vp.disposed() or not vp._visible):
                 continue
-            if element.visible():
-                element.render(_state._renderer)
+            if not element.visible():
+                continue
+            clip_vp = None if isinstance(element, Viewport) else vp
+            if clip_vp is not active_clip_vp:
+                active_clip_vp = clip_vp
+                if clip_vp is not None:
+                    r = clip_vp._rect
+                    sdl2.SDL_RenderSetClipRect(
+                        sdlr,
+                        sdl2.SDL_Rect(
+                            int(r._x),
+                            int(r._y),
+                            max(0, int(r._width)),
+                            max(0, int(r._height)),
+                        ),
+                    )
+                else:
+                    sdl2.SDL_RenderSetClipRect(sdlr, None)
+            element.render(_state._renderer)
+        if active_clip_vp is not None:
+            sdl2.SDL_RenderSetClipRect(sdlr, None)
 
         # Brightness overlay (dim the screen if brightness < 255)
         # If frozen via Graphics.freeze, overlay the frozen snapshot texture
@@ -199,6 +220,7 @@ class Graphics(metaclass=_GraphicsMeta):
         Graphics._last_time = time.time()
 
     _frozen_texture: Any = None
+    _frozen_pixels: bytes | None = None
     _frozen_alpha: int = 0
 
     @staticmethod
@@ -215,6 +237,7 @@ class Graphics(metaclass=_GraphicsMeta):
         if Graphics._frozen_texture is not None:
             sdl2.SDL_DestroyTexture(Graphics._frozen_texture)
             Graphics._frozen_texture = None
+        Graphics._frozen_pixels = None
 
         import ctypes
 
@@ -233,6 +256,9 @@ class Graphics(metaclass=_GraphicsMeta):
                 surface.contents.pitch,
             )
             if res == 0:
+                Graphics._frozen_pixels = ctypes.string_at(
+                    surface.contents.pixels, h * surface.contents.pitch
+                )
                 tex = sdl2.SDL_CreateTextureFromSurface(
                     _state._renderer.sdlrenderer, surface
                 )
@@ -245,21 +271,79 @@ class Graphics(metaclass=_GraphicsMeta):
 
     @staticmethod
     def transition(duration: int = 10, filename: str = "", vague: int = 40) -> None:
-        """Ruby ``Graphics.transition([duration[, filename[, vague]]])`` — crossfade from frozen screen."""
+        """Ruby ``Graphics.transition([duration[, filename[, vague]]])`` — crossfade or rule-bitmap wipe."""
+        import ctypes
+
         d = int(duration) if duration is not None else 10
         if d <= 0 or Graphics._frozen_texture is None:
             if Graphics._frozen_texture is not None:
                 sdl2.SDL_DestroyTexture(Graphics._frozen_texture)
                 Graphics._frozen_texture = None
+            Graphics._frozen_pixels = None
             Graphics._frozen_alpha = 0
             Graphics.update()
             return
+
+        fname = str(filename) if filename else ""
+        if fname and Graphics._frozen_pixels is not None and _state._renderer is not None:
+            from .renderables import Bitmap
+
+            rule_bmp = Bitmap(fname)
+            if rule_bmp._sdl_surface is not None and rule_bmp.width() > 1:
+                w, h = Graphics._width, Graphics._height
+                scaled_rule = sdl2.SDL_CreateRGBSurfaceWithFormat(
+                    0, w, h, 32, sdl2.SDL_PIXELFORMAT_ARGB8888
+                )
+                if scaled_rule:
+                    try:
+                        sdl2.SDL_BlitScaled(rule_bmp._sdl_surface, None, scaled_rule, None)
+                        rs = scaled_rule.contents
+                        r_raw = ctypes.string_at(rs.pixels, h * rs.pitch)
+                        # Pre-extract 1-byte luminance per pixel
+                        lums = bytearray(w * h)
+                        idx = 0
+                        for y_r in range(h):
+                            ro = y_r * rs.pitch
+                            for p in range(ro, ro + w * 4, 4):
+                                lums[idx] = (r_raw[p + 2] * 77 + r_raw[p + 1] * 150 + r_raw[p] * 29) >> 8
+                                idx += 1
+
+                        vg = max(1, int(vague) if vague is not None else 40)
+                        work = bytearray(Graphics._frozen_pixels)
+                        pitch = len(work) // h
+                        Graphics._frozen_alpha = 255
+                        for step_i in range(1, d + 1):
+                            thresh = int((255 + vg) * step_i / d)
+                            p_idx = 0
+                            for y_r in range(h):
+                                ro = y_r * pitch
+                                for p in range(ro + 3, ro + w * 4, 4):
+                                    diff = thresh - lums[p_idx]
+                                    if diff <= 0:
+                                        work[p] = 255
+                                    elif diff >= vg:
+                                        work[p] = 0
+                                    else:
+                                        work[p] = 255 - (diff * 255) // vg
+                                    p_idx += 1
+                            buf_ptr = (ctypes.c_char * len(work)).from_buffer(work)
+                            sdl2.SDL_UpdateTexture(Graphics._frozen_texture, None, buf_ptr, pitch)
+                            Graphics.update()
+                        sdl2.SDL_DestroyTexture(Graphics._frozen_texture)
+                        Graphics._frozen_texture = None
+                        Graphics._frozen_pixels = None
+                        Graphics._frozen_alpha = 0
+                        return
+                    finally:
+                        sdl2.SDL_FreeSurface(scaled_rule)
+
         for i in range(1, d + 1):
             Graphics._frozen_alpha = max(0, int(255 * (d - i) / d))
             Graphics.update()
         if Graphics._frozen_texture is not None:
             sdl2.SDL_DestroyTexture(Graphics._frozen_texture)
             Graphics._frozen_texture = None
+        Graphics._frozen_pixels = None
         Graphics._frozen_alpha = 0
 
     @staticmethod
@@ -369,6 +453,92 @@ class Graphics(metaclass=_GraphicsMeta):
             print(f"[TAS] Screenshot saved: {path}", file=sys.stderr, flush=True)
         finally:
             sdl2.SDL_FreeSurface(surf_ptr)
+
+    @staticmethod
+    def render_offscreen_png(width: int, height: int, path: str) -> None:
+        """Render all live elements onto an offscreen ``width x height`` target and save PNG."""
+        import os
+        import sys
+        import sdl2.sdlimage as sdlimage
+        from .renderables import Viewport
+
+        if _state._renderer is None:
+            return
+        sdlr = _state._renderer.sdlrenderer
+        w, h = max(1, int(width)), max(1, int(height))
+
+        target = sdl2.SDL_CreateTexture(
+            sdlr,
+            sdl2.SDL_PIXELFORMAT_ARGB8888,
+            sdl2.SDL_TEXTUREACCESS_TARGET,
+            w,
+            h,
+        )
+        if not target:
+            raise RuntimeError(f"Failed to create {w}x{h} offscreen texture")
+
+        old_w, old_h = Graphics._width, Graphics._height
+        Graphics._width, Graphics._height = w, h
+        saved_vps: list[tuple[Any, int, int, int, int]] = []
+        for el in _state._elements:
+            if isinstance(el, Viewport) and not el.disposed():
+                r = el._rect
+                saved_vps.append((r, int(r._x), int(r._y), int(r._width), int(r._height)))
+                r._x, r._y, r._width, r._height = 0, 0, w, h
+
+        prev_target = sdl2.SDL_GetRenderTarget(sdlr)
+        try:
+            sdl2.SDL_SetRenderTarget(sdlr, target)
+            sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 255)
+            sdl2.SDL_RenderClear(sdlr)
+            sdl2.SDL_SetRenderDrawBlendMode(sdlr, sdl2.SDL_BLENDMODE_BLEND)
+
+            def _sort_key(e: Any) -> tuple[int, int]:
+                if isinstance(e, Viewport):
+                    return (int(e._z), 10**8)
+                vp = getattr(e, "_viewport", None)
+                if vp is not None:
+                    return (int(vp._z), int(e._z))
+                return (int(e._z), 10**8 + 1)
+
+            active_elements = [e for e in _state._elements if not e.disposed()]
+            active_elements.sort(key=_sort_key)
+            for element in active_elements:
+                vp = getattr(element, "_viewport", None)
+                if vp is not None and (vp.disposed() or not vp._visible):
+                    continue
+                if element.visible():
+                    element.render(_state._renderer)
+
+            surf_ptr = sdl2.SDL_CreateRGBSurfaceWithFormat(
+                0, w, h, 32, sdl2.SDL_PIXELFORMAT_ABGR8888
+            )
+            if surf_ptr:
+                try:
+                    sdl2.SDL_RenderReadPixels(
+                        sdlr,
+                        None,
+                        sdl2.SDL_PIXELFORMAT_ABGR8888,
+                        surf_ptr.contents.pixels,
+                        surf_ptr.contents.pitch,
+                    )
+                    parent = os.path.dirname(path)
+                    if parent:
+                        os.makedirs(parent, exist_ok=True)
+                    sdlimage.IMG_SavePNG(surf_ptr, path.encode("utf-8"))
+                    print(
+                        f"[SnakeOil] Full map ({w}x{h}) saved: {path}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                finally:
+                    sdl2.SDL_FreeSurface(surf_ptr)
+        finally:
+            sdl2.SDL_SetRenderTarget(sdlr, prev_target)
+            sdl2.SDL_DestroyTexture(target)
+            Graphics._width, Graphics._height = old_w, old_h
+            for r, rx, ry, rw, rh in saved_vps:
+                r._x, r._y, r._width, r._height = rx, ry, rw, rh
 
     @staticmethod
     def snap_to_bitmap() -> Any:

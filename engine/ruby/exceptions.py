@@ -117,3 +117,21 @@ EOFError = _builtins.EOFError
 NameError = _builtins.NameError
 SyntaxError = _builtins.SyntaxError
 SystemExit = _builtins.SystemExit
+
+
+class _ErrnoMeta(type):
+    def __getattr__(cls, name: str) -> type:
+        if name.startswith("E"):
+            return _builtins.OSError
+        raise AttributeError(name)
+
+
+class Errno(metaclass=_ErrnoMeta):
+    """Ruby ``Errno`` module mapping POSIX ``E*`` constants to Python ``OSError`` subclasses."""
+
+    ENOENT = _builtins.FileNotFoundError
+    EEXIST = _builtins.FileExistsError
+    EACCES = _builtins.PermissionError
+    EPERM = _builtins.PermissionError
+    EISDIR = _builtins.IsADirectoryError
+    ENOTDIR = _builtins.NotADirectoryError

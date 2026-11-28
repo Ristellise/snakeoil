@@ -5,7 +5,12 @@ import sys
 sys.path.append(os.getcwd())
 
 
-def load_scripts(scripts_dir: str = "game_data", load_state_path: str | None = None):
+def load_scripts(
+    scripts_dir: str = "game_data",
+    load_state_path: str | None = None,
+    render_map_spec: tuple[int, str] | None = None,
+    teleport_spec: tuple[int, int, int, int] | None = None,
+):
     import engine.core as core
     import engine.ruby as ruby
     import engine.rgss as rgss
@@ -66,6 +71,10 @@ def load_scripts(scripts_dir: str = "game_data", load_state_path: str | None = N
         "NameError": ruby.NameError,
         "SyntaxError": ruby.SyntaxError,
         "SystemExit": ruby.SystemExit,
+        "Errno": ruby.Errno,
+        "TOPLEVEL_BINDING": ruby.TOPLEVEL_BINDING,
+        "Class": type,
+        "Module": type,
         "RE_MATCH": ruby.RE_MATCH,
         "raise_": ruby.raise_,
         "p": ruby.p,
@@ -184,9 +193,10 @@ def load_scripts(scripts_dir: str = "game_data", load_state_path: str | None = N
     # Sort files to ensure predictable execution order
     files = sorted([f for f in os.listdir(scripts_dir) if f.endswith(".py")])
 
+    skip_main = bool(load_state_path or render_map_spec or teleport_spec)
     error_count = 0
     for filename in files:
-        if load_state_path and filename.endswith("_Main.py"):
+        if skip_main and filename.endswith("_Main.py"):
             continue
         filepath = os.path.join(scripts_dir, filename)
         try:
@@ -202,6 +212,48 @@ def load_scripts(scripts_dir: str = "game_data", load_state_path: str | None = N
     if error_count > 0:
         print(f"CRITICAL: {error_count} scripts failed to load. Exiting.")
         sys.exit(1)
+
+    if render_map_spec is not None:
+        map_id, out_png = render_map_spec
+        dm = shared_namespace["DataManager"]
+        dm.init()
+        dm.setup_new_game()
+        ruby.g.game_map.setup(map_id)
+        mw = int(ruby.g.game_map.width()) * 32
+        mh = int(ruby.g.game_map.height()) * 32
+        # Hide player sprite if not explicitly placed, or place off-map unless teleport_spec is given
+        if teleport_spec is not None:
+            _, tx, ty, tdir = teleport_spec
+            ruby.g.game_player.moveto(tx, ty)
+            ruby.g.game_player.set_direction(tdir)
+        else:
+            ruby.g.game_player._transparent = True
+        ruby.g.game_map._display_x = 0.0
+        ruby.g.game_map._display_y = 0.0
+        spriteset = shared_namespace["Spriteset_Map"]()
+        spriteset.update()
+        core.Graphics.render_offscreen_png(mw, mh, out_png)
+        spriteset.dispose()
+        return
+
+    if teleport_spec is not None:
+        t_mid, tx, ty, tdir = teleport_spec
+
+        def _boot_teleported() -> None:
+            sm = shared_namespace["SceneManager"]
+            dm = shared_namespace["DataManager"]
+            dm.init()
+            dm.setup_new_game()
+            ruby.g.game_map.setup(t_mid)
+            ruby.g.game_player.moveto(tx, ty)
+            ruby.g.game_player.set_direction(tdir)
+            ruby.g.game_player.center(tx, ty)
+            sm.goto(shared_namespace["Scene_Map"])
+            while sm.scene() is not None:
+                sm.scene().main()
+
+        rgss.rgss_main(_boot_teleported)
+        return
 
     if load_state_path:
         from engine.rgss.functions import load_crash_state
@@ -429,7 +481,20 @@ def _build_parser():
     p.add_argument(
         "--download-rtp",
         action="store_true",
-        help="Download and unpack the RPG Maker VX Ace RTP into the user cache and exit",
+        help="Download and unpack the RPG Maker VX Ace RTP into .rtp/ and exit",
+    )
+    p.add_argument(
+        "--render-map",
+        nargs="+",
+        metavar=("MAP_ID", "OUT_PNG"),
+        default=None,
+        help="Render an entire map (1:1 full pixel size) to PNG and exit (e.g. --render-map 2 map002.png)",
+    )
+    p.add_argument(
+        "--teleport",
+        metavar="MAP,X,Y[,DIR]",
+        default=None,
+        help="Boot directly onto MAP at (X, Y) (e.g. --teleport 1,9,7)",
     )
     return p
 
@@ -494,8 +559,29 @@ def main():
     from engine.core import audio
     audio.init()
 
+    render_map_spec = None
+    if args.render_map:
+        mid = int(args.render_map[0])
+        out_p = args.render_map[1] if len(args.render_map) > 1 else f"map_{mid:03d}.png"
+        render_map_spec = (mid, out_p)
+
+    teleport_spec = None
+    if args.teleport:
+        parts = [int(p.strip()) for p in args.teleport.split(",")]
+        teleport_spec = (
+            parts[0],
+            parts[1],
+            parts[2],
+            parts[3] if len(parts) > 3 else 2,
+        )
+
     # Load all transpiled scripts and run the game loop.
-    load_scripts(scripts_dir=scripts_dir, load_state_path=args.load_state)
+    load_scripts(
+        scripts_dir=scripts_dir,
+        load_state_path=args.load_state,
+        render_map_spec=render_map_spec,
+        teleport_spec=teleport_spec,
+    )
 
 
 if __name__ == "__main__":

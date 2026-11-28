@@ -251,8 +251,167 @@ class Bitmap:
         return self.dup()
 
     def hue_change(self, hue: int) -> None:
-        """Ruby ``Bitmap#hue_change(hue)`` — shift hue in place (no-op stub)."""
-        pass
+        """Ruby ``Bitmap#hue_change(hue)`` — rotate RGB hue by *hue* degrees in place."""
+        import ctypes
+        import math
+
+        deg = int(hue) % 360
+        if deg == 0 or not self._sdl_surface:
+            return
+        conv = sdl2.SDL_ConvertSurfaceFormat(
+            self._sdl_surface, sdl2.SDL_PIXELFORMAT_ARGB8888, 0
+        )
+        if not conv:
+            return
+        try:
+            s = conv.contents
+            w, h, pitch = int(s.w), int(s.h), int(s.pitch)
+            raw = bytearray(ctypes.string_at(s.pixels, h * pitch))
+            rad = math.radians(deg)
+            cos_a = math.cos(rad)
+            sin_a = math.sin(rad)
+            # Luminance-preserving RGB hue rotation matrix (scaled by 1024)
+            m00 = int((0.299 + 0.701 * cos_a + 0.168 * sin_a) * 1024)
+            m01 = int((0.587 - 0.587 * cos_a + 0.330 * sin_a) * 1024)
+            m02 = int((0.114 - 0.114 * cos_a - 0.497 * sin_a) * 1024)
+            m10 = int((0.299 - 0.299 * cos_a - 0.328 * sin_a) * 1024)
+            m11 = int((0.587 + 0.413 * cos_a + 0.035 * sin_a) * 1024)
+            m12 = int((0.114 - 0.114 * cos_a + 0.292 * sin_a) * 1024)
+            m20 = int((0.299 - 0.300 * cos_a + 1.250 * sin_a) * 1024)
+            m21 = int((0.587 - 0.588 * cos_a - 1.050 * sin_a) * 1024)
+            m22 = int((0.114 + 0.886 * cos_a - 0.203 * sin_a) * 1024)
+            # Little-endian ARGB8888 in memory is [B, G, R, A]
+            for y in range(h):
+                row_off = y * pitch
+                for p in range(row_off, row_off + w * 4, 4):
+                    if raw[p + 3] == 0:
+                        continue
+                    b, g_v, r = raw[p], raw[p + 1], raw[p + 2]
+                    nr = (m00 * r + m01 * g_v + m02 * b) >> 10
+                    ng = (m10 * r + m11 * g_v + m12 * b) >> 10
+                    nb = (m20 * r + m21 * g_v + m22 * b) >> 10
+                    raw[p] = 0 if nb < 0 else (255 if nb > 255 else nb)
+                    raw[p + 1] = 0 if ng < 0 else (255 if ng > 255 else ng)
+                    raw[p + 2] = 0 if nr < 0 else (255 if nr > 255 else nr)
+            ctypes.memmove(s.pixels, bytes(raw), len(raw))
+            self._sdl_surface = sdl2.SDL_ConvertSurfaceFormat(
+                conv, sdl2.SDL_PIXELFORMAT_ARGB8888, 0
+            ).contents
+            self._cached_texture = None
+        finally:
+            sdl2.SDL_FreeSurface(conv)
+
+    def blur(self, passes: int = 2) -> None:
+        """Ruby ``Bitmap#blur`` — GPU Dual Kawase blur (5-tap downsample + 8-tap upsample).
+
+        Implements the Marius Bjorge (SIGGRAPH 2015) / AcerolaFX Dual Kawase
+        pyramid (`Full -> Half -> Quarter -> Half -> Full`) using hardware
+        linear-filtered render targets (`SDL_ScaleModeLinear` + `SDL_RenderCopyF`
+        + additive tap accumulation).
+        """
+        if not self._sdl_surface:
+            return
+        w, h = self.width(), self.height()
+        if w < 4 or h < 4 or _state._renderer is None:
+            return
+
+        sdlr = _state._renderer.sdlrenderer
+        prev_target = sdl2.SDL_GetRenderTarget(sdlr)
+        prev_clip_enabled = sdl2.SDL_RenderIsClipEnabled(sdlr)
+        prev_clip = sdl2.SDL_Rect()
+        if prev_clip_enabled:
+            sdl2.SDL_RenderGetClipRect(sdlr, _byref(prev_clip))
+            sdl2.SDL_RenderSetClipRect(sdlr, None)
+
+        src_tex = sdl2.SDL_CreateTextureFromSurface(sdlr, self._sdl_surface)
+        if not src_tex:
+            return
+
+        hw, hh = max(1, (w + 1) // 2), max(1, (h + 1) // 2)
+        qw, qh = max(1, (hw + 1) // 2), max(1, (hh + 1) // 2)
+
+        def _make_rt(tw: int, th: int) -> Any:
+            t = sdl2.SDL_CreateTexture(
+                sdlr,
+                sdl2.SDL_PIXELFORMAT_ARGB8888,
+                sdl2.SDL_TEXTUREACCESS_TARGET,
+                tw,
+                th,
+            )
+            if t:
+                sdl2.SDL_SetTextureScaleMode(t, sdl2.SDL_ScaleModeLinear)
+                sdl2.SDL_SetTextureBlendMode(t, sdl2.SDL_BLENDMODE_ADD)
+            return t
+
+        full_rt = _make_rt(w, h)
+        half_rt = _make_rt(hw, hh)
+        quarter_rt = _make_rt(qw, qh) if passes >= 2 else None
+
+        def _kawase_down(s_tex: Any, d_tex: Any, dw: int, dh: int) -> None:
+            # 5-tap Dual Kawase downsample: (4*C + TL + TR + BL + BR) / 8
+            sdl2.SDL_SetRenderTarget(sdlr, d_tex)
+            sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 255)
+            sdl2.SDL_RenderClear(sdlr)
+            sdl2.SDL_SetTextureScaleMode(s_tex, sdl2.SDL_ScaleModeLinear)
+            sdl2.SDL_SetTextureBlendMode(s_tex, sdl2.SDL_BLENDMODE_ADD)
+            sdl2.SDL_SetTextureAlphaMod(s_tex, 255)
+            fw, fh = float(dw), float(dh)
+            sdl2.SDL_SetTextureColorMod(s_tex, 128, 128, 128)  # 4/8
+            sdl2.SDL_RenderCopyF(sdlr, s_tex, None, sdl2.SDL_FRect(0.0, 0.0, fw, fh))
+            sdl2.SDL_SetTextureColorMod(s_tex, 32, 32, 32)     # 1/8 each (128 + 4*32 = 256)
+            for ox, oy in ((-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)):
+                sdl2.SDL_RenderCopyF(sdlr, s_tex, None, sdl2.SDL_FRect(ox, oy, fw, fh))
+
+        def _kawase_up(s_tex: Any, d_tex: Any, dw: int, dh: int) -> None:
+            # 8-tap Dual Kawase upsample: (N + S + E + W + 2*(NW + NE + SW + SE)) / 12
+            sdl2.SDL_SetRenderTarget(sdlr, d_tex)
+            sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 255)
+            sdl2.SDL_RenderClear(sdlr)
+            sdl2.SDL_SetTextureScaleMode(s_tex, sdl2.SDL_ScaleModeLinear)
+            sdl2.SDL_SetTextureBlendMode(s_tex, sdl2.SDL_BLENDMODE_ADD)
+            sdl2.SDL_SetTextureAlphaMod(s_tex, 255)
+            fw, fh = float(dw), float(dh)
+            sdl2.SDL_SetTextureColorMod(s_tex, 21, 21, 21)     # 1/12 each
+            for ox, oy in ((-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)):
+                sdl2.SDL_RenderCopyF(sdlr, s_tex, None, sdl2.SDL_FRect(ox, oy, fw, fh))
+            sdl2.SDL_SetTextureColorMod(s_tex, 43, 43, 43)     # 2/12 each (4*21 + 4*43 = 256)
+            for ox, oy in ((-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)):
+                sdl2.SDL_RenderCopyF(sdlr, s_tex, None, sdl2.SDL_FRect(ox, oy, fw, fh))
+
+        try:
+            if full_rt and half_rt:
+                _kawase_down(src_tex, half_rt, hw, hh)
+                if quarter_rt is not None:
+                    _kawase_down(half_rt, quarter_rt, qw, qh)
+                    _kawase_up(quarter_rt, half_rt, hw, hh)
+                _kawase_up(half_rt, full_rt, w, h)
+
+                out_surf = sdl2.SDL_CreateRGBSurfaceWithFormat(
+                    0, w, h, 32, sdl2.SDL_PIXELFORMAT_ARGB8888
+                )
+                if out_surf:
+                    sdl2.SDL_SetRenderTarget(sdlr, full_rt)
+                    sdl2.SDL_RenderReadPixels(
+                        sdlr,
+                        None,
+                        sdl2.SDL_PIXELFORMAT_ARGB8888,
+                        out_surf.contents.pixels,
+                        out_surf.contents.pitch,
+                    )
+                    self._sdl_surface = out_surf.contents
+                    self._cached_texture = None
+        finally:
+            sdl2.SDL_DestroyTexture(src_tex)
+            for t in (full_rt, half_rt, quarter_rt):
+                if t is not None:
+                    sdl2.SDL_DestroyTexture(t)
+            sdl2.SDL_SetRenderTarget(sdlr, prev_target)
+            if prev_clip_enabled:
+                sdl2.SDL_RenderSetClipRect(sdlr, prev_clip)
+
+    def radial_blur(self, angle: int = 0, division: int = 2) -> None:
+        """Ruby ``Bitmap#radial_blur(angle, division)`` — Dual Kawase blur pass."""
+        self.blur(passes=2)
 
     def rect(self) -> Rect:
         """A Rect covering the full bitmap (0, 0, width, height)."""
@@ -264,15 +423,22 @@ class Bitmap:
         """Blit a sub-rect of *src_bitmap* onto this bitmap at (x, y)."""
         if not self._sdl_surface or not src_bitmap._sdl_surface:
             return
+        op = max(0, min(255, int(opacity)))
+        if op <= 0:
+            return
         dst_rect = sdl2.SDL_Rect(
             int(x), int(y), int(src_rect.width), int(src_rect.height)
         )
         src_sdl_rect = sdl2.SDL_Rect(
             int(src_rect.x), int(src_rect.y), int(src_rect.width), int(src_rect.height)
         )
+        if op < 255:
+            sdl2.SDL_SetSurfaceAlphaMod(src_bitmap._sdl_surface, op)
         sdl2.SDL_BlitSurface(
             src_bitmap._sdl_surface, src_sdl_rect, self._sdl_surface, dst_rect
         )
+        if op < 255:
+            sdl2.SDL_SetSurfaceAlphaMod(src_bitmap._sdl_surface, 255)
         self._cached_texture = None  # Invalidate texture cache
 
     def stretch_blt(
@@ -280,6 +446,9 @@ class Bitmap:
     ) -> None:
         """Blit *src_bitmap* scaled to fill *dest_rect*."""
         if not self._sdl_surface or not src_bitmap._sdl_surface:
+            return
+        op = max(0, min(255, int(opacity)))
+        if op <= 0:
             return
         dst_sdl_rect = sdl2.SDL_Rect(
             int(dest_rect.x),
@@ -290,9 +459,13 @@ class Bitmap:
         src_sdl_rect = sdl2.SDL_Rect(
             int(src_rect.x), int(src_rect.y), int(src_rect.width), int(src_rect.height)
         )
+        if op < 255:
+            sdl2.SDL_SetSurfaceAlphaMod(src_bitmap._sdl_surface, op)
         sdl2.SDL_BlitScaled(
             src_bitmap._sdl_surface, src_sdl_rect, self._sdl_surface, dst_sdl_rect
         )
+        if op < 255:
+            sdl2.SDL_SetSurfaceAlphaMod(src_bitmap._sdl_surface, 255)
         self._cached_texture = None
 
     def fill_rect(
@@ -685,6 +858,15 @@ class Sprite(Renderable):
         self.wave_phase = 0.0
         self.bush_depth = 0
         self.bush_opacity = 128
+        self._tinted_tex: Any = None
+        self._tinted_key: tuple | None = None
+
+    def dispose(self) -> None:
+        if getattr(self, "_tinted_tex", None) is not None:
+            sdl2.SDL_DestroyTexture(self._tinted_tex)
+            self._tinted_tex = None
+            self._tinted_key = None
+        super().dispose()
 
     def __setattr__(self, name: str, value: Any) -> None:
         """When bitmap is set, auto-update src_rect to full bitmap if zero."""
@@ -698,8 +880,9 @@ class Sprite(Renderable):
                 pass  # src_rect not set yet (during __init__)
 
     def update(self) -> None:
-        """Per-frame update — no-op for plain sprites."""
-        pass
+        """Per-frame update — advances wave_phase if wave_amp > 0."""
+        if self._wave_amp and float(self._wave_amp) != 0:
+            self._wave_phase = (float(self._wave_phase) + float(self._wave_speed) / 60.0) % 360.0
 
     # Explicit set_ methods for Sprite attributes so subclass ``super`` calls
     # (``def angle=; super; end``) resolve. Sprite.__setattr__ handles the
@@ -750,49 +933,237 @@ class Sprite(Renderable):
         """Ruby ``Sprite#height`` — equivalent to ``src_rect.height``."""
         return self._src_rect.height
 
+    def _get_tinted_subtexture(
+        self,
+        renderer: Any,
+        sx: int,
+        sy: int,
+        sw: int,
+        sh: int,
+        tr: int,
+        tg: int,
+        tb: int,
+        tgray: int,
+        cr: int,
+        cg: int,
+        cb: int,
+        ca: int,
+    ) -> Any:
+        """Build or return a cached ``sw x sh`` ``SDL_Texture`` with RGSS3 ``tone`` + ``color`` applied."""
+        import ctypes
+
+        surf = self._bitmap._sdl_surface  # type: ignore[union-attr]
+        key = (id(surf), sx, sy, sw, sh, tr, tg, tb, tgray, cr, cg, cb, ca)
+        if self._tinted_key == key and self._tinted_tex is not None:
+            return self._tinted_tex
+
+        if self._tinted_tex is not None:
+            sdl2.SDL_DestroyTexture(self._tinted_tex)
+            self._tinted_tex = None
+
+        sub = sdl2.SDL_CreateRGBSurfaceWithFormat(
+            0, sw, sh, 32, sdl2.SDL_PIXELFORMAT_ARGB8888
+        )
+        if not sub:
+            return None
+        try:
+            sdl2.SDL_SetSurfaceBlendMode(surf, sdl2.SDL_BLENDMODE_NONE)
+            sdl2.SDL_BlitSurface(
+                surf, sdl2.SDL_Rect(sx, sy, sw, sh), sub, sdl2.SDL_Rect(0, 0, sw, sh)
+            )
+            sdl2.SDL_SetSurfaceBlendMode(surf, sdl2.SDL_BLENDMODE_BLEND)
+
+            s = sub.contents
+            pitch = int(s.pitch)
+            raw = bytearray(ctypes.string_at(s.pixels, sh * pitch))
+            inv_ca = 255 - ca
+            cc_r, cc_g, cc_b = cr * ca, cg * ca, cb * ca
+            for y_row in range(sh):
+                ro = y_row * pitch
+                for p in range(ro, ro + sw * 4, 4):
+                    if raw[p + 3] == 0:
+                        continue
+                    b_v, g_v, r_v = raw[p], raw[p + 1], raw[p + 2]
+                    if tgray > 0:
+                        lum = (r_v * 77 + g_v * 150 + b_v * 29) >> 8
+                        r_v += ((lum - r_v) * tgray) // 255
+                        g_v += ((lum - g_v) * tgray) // 255
+                        b_v += ((lum - b_v) * tgray) // 255
+                    r_v = 0 if r_v + tr < 0 else (255 if r_v + tr > 255 else r_v + tr)
+                    g_v = 0 if g_v + tg < 0 else (255 if g_v + tg > 255 else g_v + tg)
+                    b_v = 0 if b_v + tb < 0 else (255 if b_v + tb > 255 else b_v + tb)
+                    if ca > 0:
+                        r_v = (r_v * inv_ca + cc_r) // 255
+                        g_v = (g_v * inv_ca + cc_g) // 255
+                        b_v = (b_v * inv_ca + cc_b) // 255
+                    raw[p], raw[p + 1], raw[p + 2] = b_v, g_v, r_v
+            ctypes.memmove(s.pixels, bytes(raw), len(raw))
+            tex = sdl2.SDL_CreateTextureFromSurface(renderer.sdlrenderer, sub)
+            self._tinted_tex = tex
+            self._tinted_key = key
+            return tex
+        finally:
+            sdl2.SDL_FreeSurface(sub)
+
+    _SUB_BLEND: Any = None
+
     def render(self, renderer: Any) -> None:
         """Render the sprite's bitmap (if visible) to the renderer."""
+        import math
+
         if not self._bitmap or not self._visible or self._bitmap.disposed():
             return
-        op = int(self._opacity) if self._opacity is not None else 255
+        op = max(0, min(255, int(self._opacity) if self._opacity is not None else 255))
         if op <= 0:
             return
 
-        texture = self._bitmap.get_texture(renderer)
-        if not texture:
+        bw = self._bitmap.width()
+        bh = self._bitmap.height()
+        if bw <= 0 or bh <= 0:
             return
 
-        sdl2.SDL_SetTextureAlphaMod(texture.tx, max(0, min(255, op)))
-        blend = (
-            sdl2.SDL_BLENDMODE_ADD
-            if self._blend_type == 1
-            else sdl2.SDL_BLENDMODE_BLEND
-        )
-        sdl2.SDL_SetTextureBlendMode(texture.tx, blend)
-
-        # Apply viewport offset if assigned
-        vp = self._viewport
-        vx = vp._rect.x - vp._ox if vp else 0
-        vy = vp._rect.y - vp._oy if vp else 0
-
-        # If src_rect is zeroed, use the full bitmap dimensions
-        sw = self._src_rect.width if self._src_rect.width > 0 else self._bitmap.width()
-        sh = self._src_rect.height if self._src_rect.height > 0 else self._bitmap.height()
+        sx = int(self._src_rect.x)
+        sy = int(self._src_rect.y)
+        sw = int(self._src_rect.width) if self._src_rect.width > 0 else bw
+        sh = int(self._src_rect.height) if self._src_rect.height > 0 else bh
+        # Clamp src_rect within bitmap bounds
+        if sx < 0:
+            sw += sx
+            sx = 0
+        if sy < 0:
+            sh += sy
+            sy = 0
+        if sx + sw > bw:
+            sw = bw - sx
+        if sy + sh > bh:
+            sh = bh - sy
         if sw <= 0 or sh <= 0:
             return
 
-        src_sdl_rect = (int(self._src_rect.x), int(self._src_rect.y), int(sw), int(sh))
-        dst_sdl_rect = (
-            int(self._x + vx - self._ox * self._zoom_x),
-            int(self._y + vy - self._oy * self._zoom_y),
-            int(sw * self._zoom_x),
-            int(sh * self._zoom_y),
-        )
-        renderer.copy(
-            texture,
-            srcrect=src_sdl_rect,
-            dstrect=dst_sdl_rect,
-            angle=float(self._angle) if self._angle is not None else 0.0,
+        t = self._tone
+        c = self._color
+        tr = int(t._red) if t is not None else 0
+        tg = int(t._green) if t is not None else 0
+        tb = int(t._blue) if t is not None else 0
+        tgray = int(t._gray) if t is not None else 0
+        cr = int(c._red) if c is not None else 0
+        cg = int(c._green) if c is not None else 0
+        cb = int(c._blue) if c is not None else 0
+        ca = int(c._alpha) if c is not None else 0
+
+        use_tinted = bool(tr or tg or tb or tgray or ca > 0)
+        if use_tinted:
+            tx_ptr = self._get_tinted_subtexture(
+                renderer, sx, sy, sw, sh, tr, tg, tb, tgray, cr, cg, cb, ca
+            )
+            if not tx_ptr:
+                return
+            tex_sx, tex_sy = 0, 0
+        else:
+            texture = self._bitmap.get_texture(renderer)
+            if not texture:
+                return
+            tx_ptr = texture.tx
+            tex_sx, tex_sy = sx, sy
+
+        bt = int(self._blend_type) if self._blend_type is not None else 0
+        if bt == 1:
+            blend = sdl2.SDL_BLENDMODE_ADD
+        elif bt == 2:
+            if Sprite._SUB_BLEND is None:
+                Sprite._SUB_BLEND = sdl2.SDL_ComposeCustomBlendMode(
+                    sdl2.SDL_BLENDFACTOR_SRC_ALPHA,
+                    sdl2.SDL_BLENDFACTOR_ONE,
+                    sdl2.SDL_BLENDOPERATION_REV_SUBTRACT,
+                    sdl2.SDL_BLENDFACTOR_ZERO,
+                    sdl2.SDL_BLENDFACTOR_ONE,
+                    sdl2.SDL_BLENDOPERATION_ADD,
+                )
+            blend = Sprite._SUB_BLEND
+        else:
+            blend = sdl2.SDL_BLENDMODE_BLEND
+        sdl2.SDL_SetTextureBlendMode(tx_ptr, blend)
+
+        vp = self._viewport
+        vx = vp._rect.x - vp._ox if vp else 0
+        vy = vp._rect.y - vp._oy if vp else 0
+        zx = float(self._zoom_x) if self._zoom_x is not None else 1.0
+        zy = float(self._zoom_y) if self._zoom_y is not None else 1.0
+        if zx <= 0 or zy <= 0:
+            return
+
+        dst_x = int(self._x + vx - self._ox * zx)
+        dst_y = int(self._y + vy - self._oy * zy)
+        dst_w = max(1, int(sw * zx))
+        dst_h = max(1, int(sh * zy))
+        # RGSS3 angle is counter-clockwise degrees; SDL_RenderCopyEx is clockwise
+        angle = -float(self._angle) if self._angle else 0.0
+        flip = sdl2.SDL_FLIP_HORIZONTAL if self._mirror else sdl2.SDL_FLIP_NONE
+        center = sdl2.SDL_Point(int(self._ox * zx), int(self._oy * zy))
+        sdlr = renderer.sdlrenderer
+
+        # Wave distortion path (4px horizontal scanline strips)
+        w_amp = float(self._wave_amp) if self._wave_amp else 0.0
+        if w_amp > 0 and angle == 0.0:
+            w_len = max(1.0, float(self._wave_length or 180))
+            w_phase = float(self._wave_phase or 0.0)
+            sdl2.SDL_SetTextureAlphaMod(tx_ptr, op)
+            step = 4
+            for row in range(0, sh, step):
+                rh = min(step, sh - row)
+                dx_wave = int(w_amp * math.sin(math.radians(w_phase + row * 360.0 / w_len)))
+                s_r = sdl2.SDL_Rect(tex_sx, tex_sy + row, sw, rh)
+                d_r = sdl2.SDL_Rect(
+                    dst_x + dx_wave,
+                    dst_y + int(row * zy),
+                    dst_w,
+                    max(1, int(rh * zy)),
+                )
+                sdl2.SDL_RenderCopyEx(sdlr, tx_ptr, s_r, d_r, 0.0, None, flip)
+            return
+
+        # Bush depth path (bottom bush_depth pixels drawn at bush_opacity)
+        b_depth = int(self._bush_depth) if self._bush_depth else 0
+        if 0 < b_depth < sh and angle == 0.0:
+            top_h = sh - b_depth
+            top_dst_h = int(top_h * zy)
+            bush_dst_h = dst_h - top_dst_h
+            sdl2.SDL_SetTextureAlphaMod(tx_ptr, op)
+            if top_h > 0 and top_dst_h > 0:
+                sdl2.SDL_RenderCopyEx(
+                    sdlr,
+                    tx_ptr,
+                    sdl2.SDL_Rect(tex_sx, tex_sy, sw, top_h),
+                    sdl2.SDL_Rect(dst_x, dst_y, dst_w, top_dst_h),
+                    0.0,
+                    None,
+                    flip,
+                )
+            b_op = max(0, min(255, int(self._bush_opacity if self._bush_opacity is not None else 128)))
+            bush_alpha = (op * b_op) // 255
+            if bush_alpha > 0 and bush_dst_h > 0:
+                sdl2.SDL_SetTextureAlphaMod(tx_ptr, bush_alpha)
+                sdl2.SDL_RenderCopyEx(
+                    sdlr,
+                    tx_ptr,
+                    sdl2.SDL_Rect(tex_sx, tex_sy + top_h, sw, b_depth),
+                    sdl2.SDL_Rect(dst_x, dst_y + top_dst_h, dst_w, bush_dst_h),
+                    0.0,
+                    None,
+                    flip,
+                )
+                sdl2.SDL_SetTextureAlphaMod(tx_ptr, 255)
+            return
+
+        sdl2.SDL_SetTextureAlphaMod(tx_ptr, op)
+        sdl2.SDL_RenderCopyEx(
+            sdlr,
+            tx_ptr,
+            sdl2.SDL_Rect(tex_sx, tex_sy, sw, sh),
+            sdl2.SDL_Rect(dst_x, dst_y, dst_w, dst_h),
+            angle,
+            center,
+            flip,
         )
 
 
@@ -856,25 +1227,60 @@ class Plane(Renderable):
             y += th
 
 
-class Tilemap(Renderable):
-    """A tilemap: renders map tiles from a tileset. (Stub — no rendering.)
+class _TilemapUpperLayer(Renderable):
+    """Companion renderable at ``z = 200`` that draws star-priority (`0x0010`) overhead tiles."""
 
-    RGSS3 ``Tilemap`` (helpfile ``gc_tilemap.html``). Holds the map data,
-    tileset bitmaps, and flags, and scrolls via ``ox``/``oy``. Rendering is
-    not implemented — the map won't draw, but attribute access and
-    ``update``/``dispose`` work so scripts don't crash.
+    def __init__(self, owner: "Tilemap", viewport: Viewport | None = None) -> None:
+        super().__init__(viewport)
+        self._owner = owner
+        self.z = 200
+
+    def render(self, renderer: Any) -> None:
+        owner = self._owner
+        if owner is None or owner._disposed or not owner._visible:
+            return
+        self._viewport = owner._viewport
+        owner._render_pass(renderer, upper=True)
+
+
+class Tilemap(Renderable):
+    """RGSS3 ``Tilemap`` with GPU-prebaked full-map chunks, layer-3 shadows,
+    table-counter skirts (`0x0080`), overhead star tiles (`0x0010` at `z=200`),
+    and `flash_data` overlays.
     """
+
+    _CHUNK_TILES = 64  # 64x64 tiles = 2048x2048 px per GPU texture chunk
 
     def __init__(self, viewport: Viewport | None = None) -> None:
         super().__init__(viewport)
-        # 9 tileset bitmap slots (A1, A2, A3, A4, A5, B, C, D, E).
-        # ``@tilemap.bitmaps[i] = x`` routes through ``_aset``, which needs a
-        # real list to auto-extend.
         from ..ruby.array import Array
+
         self._bitmaps = Array([None] * 9)
         self._map_data = None
         self._flash_data = None
         self._flags = None
+        self._upper_layer = _TilemapUpperLayer(self, viewport)
+        self._baked_key: tuple | None = None
+        # _baked_frames[anim_idx] = (lower_chunks, upper_chunks)
+        # where each list contains (chunk_px_x, chunk_px_y, cw_px, ch_px, sdl_tex_or_None)
+        self._baked_frames: list[tuple[list[tuple[int, int, int, int, Any]], list[tuple[int, int, int, int, Any]]]] = []
+
+    def dispose(self) -> None:
+        self._free_baked()
+        if getattr(self, "_upper_layer", None) is not None:
+            self._upper_layer.dispose()
+        super().dispose()
+
+    def _free_baked(self) -> None:
+        for lower_list, upper_list in getattr(self, "_baked_frames", ()):
+            for *_, tex in lower_list:
+                if tex is not None:
+                    sdl2.SDL_DestroyTexture(tex)
+            for *_, tex in upper_list:
+                if tex is not None:
+                    sdl2.SDL_DestroyTexture(tex)
+        self._baked_frames = []
+        self._baked_key = None
 
     _FLOOR_AUTOTILE = (
         ((2, 4), (1, 4), (2, 3), (1, 3)), ((2, 0), (1, 4), (2, 3), (1, 3)),
@@ -921,7 +1327,235 @@ class Tilemap(Renderable):
         ((0, 0), (3, 0), (0, 1), (3, 1)),
     )
 
+    def _compute_bake_key(self) -> tuple:
+        md = self._map_data
+        fl = self._flags
+        bmps = tuple(
+            (id(b), id(getattr(b, "_sdl_surface", None))) if b is not None else None
+            for b in self._bitmaps[:9]
+        )
+        return (
+            id(md),
+            getattr(md, "_version", 0),
+            id(fl),
+            getattr(fl, "_version", 0),
+            bmps,
+        )
+
+    def _ensure_baked(self, renderer: Any) -> None:
+        key = self._compute_bake_key()
+        if self._baked_key == key and self._baked_frames:
+            return
+        self._free_baked()
+        md = self._map_data
+        if md is None or md.xsize <= 0 or md.ysize <= 0:
+            return
+
+        mw, mh, mz = md.xsize, md.ysize, md.zsize
+        flags_data = self._flags.data if self._flags is not None else []
+        flags_len = len(flags_data)
+
+        # Detect whether the map contains any animated A1 tiles (2048..2815 except kinds 2,3)
+        has_anim = False
+        for tid in md.data[: mw * mh * min(3, mz)]:
+            if 2048 <= tid < 2816:
+                k = (tid - 2048) // 48
+                if k not in (2, 3):
+                    has_anim = True
+                    break
+
+        sdlr = renderer.sdlrenderer
+        prev_target = sdl2.SDL_GetRenderTarget(sdlr)
+        prev_clip_enabled = sdl2.SDL_RenderIsClipEnabled(sdlr)
+        prev_clip = sdl2.SDL_Rect()
+        if prev_clip_enabled:
+            sdl2.SDL_RenderGetClipRect(sdlr, _byref(prev_clip))
+            sdl2.SDL_RenderSetClipRect(sdlr, None)
+
+        bake_blend = sdl2.SDL_ComposeCustomBlendMode(
+            sdl2.SDL_BLENDFACTOR_SRC_ALPHA,
+            sdl2.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+            sdl2.SDL_BLENDOPERATION_ADD,
+            sdl2.SDL_BLENDFACTOR_ONE,
+            sdl2.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+            sdl2.SDL_BLENDOPERATION_ADD,
+        )
+        premult_blend = sdl2.SDL_ComposeCustomBlendMode(
+            sdl2.SDL_BLENDFACTOR_ONE,
+            sdl2.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+            sdl2.SDL_BLENDOPERATION_ADD,
+            sdl2.SDL_BLENDFACTOR_ONE,
+            sdl2.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+            sdl2.SDL_BLENDOPERATION_ADD,
+        )
+
+        # Prepare sheet textures with bake_blend
+        sheet_tex: list[Any] = [None] * 9
+        for i in range(min(9, len(self._bitmaps))):
+            bmp = self._bitmaps[i]
+            if bmp is not None and not bmp.disposed():
+                t = bmp.get_texture(renderer)
+                if t is not None:
+                    sdl2.SDL_SetTextureAlphaMod(t.tx, 255)
+                    sdl2.SDL_SetTextureBlendMode(t.tx, bake_blend)
+                    sheet_tex[i] = t.tx
+
+        def _draw_single_tile(tid: int, dx: int, dy: int, anim_f: int, ty_map: int, tx_map: int, z_layer: int) -> None:
+            if tid < 2048:
+                s_idx, sx, sy = self._resolve_normal_tile(tid)
+                if 0 <= s_idx < 9 and sheet_tex[s_idx] is not None:
+                    src_r = sdl2.SDL_Rect(sx, sy, 32, 32)
+                    dst_r = sdl2.SDL_Rect(dx, dy, 32, 32)
+                    sdl2.SDL_RenderCopy(sdlr, sheet_tex[s_idx], src_r, dst_r)
+            else:
+                s_idx, bx, by, tbl, pat = self._resolve_autotile(tid, anim_f)
+                if 0 <= s_idx < 9 and sheet_tex[s_idx] is not None:
+                    tx_ptr = sheet_tex[s_idx]
+                    q = tbl[pat % len(tbl)]
+                    for qi, (ox_q, oy_q) in enumerate(((0, 0), (16, 0), (0, 16), (16, 16))):
+                        src_r = sdl2.SDL_Rect(bx + q[qi][0] * 16, by + q[qi][1] * 16, 16, 16)
+                        dst_r = sdl2.SDL_Rect(dx + ox_q, dy + oy_q, 16, 16)
+                        sdl2.SDL_RenderCopy(sdlr, tx_ptr, src_r, dst_r)
+                    # RGSS3 table-counter (0x0080) 8px bottom drop skirt on A2
+                    if (
+                        s_idx == 1
+                        and tid < flags_len
+                        and (flags_data[tid] & 0x0080) != 0
+                        and q[2][1] == 5
+                    ):
+                        below_same = False
+                        if ty_map + 1 < mh:
+                            btid = md[tx_map, ty_map + 1, z_layer]
+                            if btid > 0 and btid < flags_len and (flags_data[btid] & 0x0080) != 0:
+                                below_same = True
+                        if not below_same:
+                            s_l = sdl2.SDL_Rect(bx + q[2][0] * 16, by + 5 * 16 + 8, 16, 8)
+                            d_l = sdl2.SDL_Rect(dx, dy + 32, 16, 8)
+                            sdl2.SDL_RenderCopy(sdlr, tx_ptr, s_l, d_l)
+                            s_r = sdl2.SDL_Rect(bx + q[3][0] * 16, by + 5 * 16 + 8, 16, 8)
+                            d_r = sdl2.SDL_Rect(dx + 16, dy + 32, 16, 8)
+                            sdl2.SDL_RenderCopy(sdlr, tx_ptr, s_r, d_r)
+
+        ct = self._CHUNK_TILES
+        num_frames = 3 if has_anim else 1
+        try:
+            for af in range(num_frames):
+                lower_chunks: list[tuple[int, int, int, int, Any]] = []
+                upper_chunks: list[tuple[int, int, int, int, Any]] = []
+                for cy0 in range(0, mh, ct):
+                    ch_t = min(ct, mh - cy0)
+                    ch_px = ch_t * 32
+                    for cx0 in range(0, mw, ct):
+                        cw_t = min(ct, mw - cx0)
+                        cw_px = cw_t * 32
+
+                        # --- Bake Lower Chunk (z = 0) ---
+                        l_tex = sdl2.SDL_CreateTexture(
+                            sdlr,
+                            sdl2.SDL_PIXELFORMAT_ARGB8888,
+                            sdl2.SDL_TEXTUREACCESS_TARGET,
+                            cw_px,
+                            ch_px,
+                        )
+                        sdl2.SDL_SetRenderTarget(sdlr, l_tex)
+                        sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 0)
+                        sdl2.SDL_RenderClear(sdlr)
+
+                        has_upper = False
+                        # Pass 1: z=0 and z=1 ground tiles (non-star)
+                        for z_l in (0, 1):
+                            if z_l >= mz:
+                                continue
+                            # Include 1 row above chunk top so table-counter 8px skirts cross chunk seams cleanly
+                            ty_start = max(0, cy0 - 1)
+                            for ty in range(ty_start, cy0 + ch_t):
+                                dy = (ty - cy0) * 32
+                                for tx in range(cx0, cx0 + cw_t):
+                                    tid = md[tx, ty, z_l]
+                                    if tid <= 0:
+                                        continue
+                                    is_star = tid < flags_len and (flags_data[tid] & 0x0010) != 0
+                                    if is_star:
+                                        if ty >= cy0:
+                                            has_upper = True
+                                        continue
+                                    _draw_single_tile(tid, (tx - cx0) * 32, dy, af, ty, tx, z_l)
+
+                        # Pass 2: Layer-3 shadows (4-bit half-tile bitmask at 50% black)
+                        if mz >= 4:
+                            sdl2.SDL_SetRenderDrawBlendMode(sdlr, bake_blend)
+                            sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 128)
+                            for ty in range(cy0, cy0 + ch_t):
+                                dy = (ty - cy0) * 32
+                                for tx in range(cx0, cx0 + cw_t):
+                                    sh_bits = md[tx, ty, 3] & 0x0F
+                                    if sh_bits:
+                                        dx = (tx - cx0) * 32
+                                        if sh_bits & 1:
+                                            sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx, dy, 16, 16))
+                                        if sh_bits & 2:
+                                            sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx + 16, dy, 16, 16))
+                                        if sh_bits & 4:
+                                            sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx, dy + 16, 16, 16))
+                                        if sh_bits & 8:
+                                            sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx + 16, dy + 16, 16, 16))
+
+                        # Pass 3: z=2 upper B..E non-star tiles
+                        if mz >= 3:
+                            for ty in range(cy0, cy0 + ch_t):
+                                dy = (ty - cy0) * 32
+                                for tx in range(cx0, cx0 + cw_t):
+                                    tid = md[tx, ty, 2]
+                                    if tid <= 0:
+                                        continue
+                                    is_star = tid < flags_len and (flags_data[tid] & 0x0010) != 0
+                                    if is_star:
+                                        has_upper = True
+                                        continue
+                                    _draw_single_tile(tid, (tx - cx0) * 32, dy, af, ty, tx, 2)
+
+                        sdl2.SDL_SetTextureBlendMode(l_tex, premult_blend)
+                        lower_chunks.append((cx0 * 32, cy0 * 32, cw_px, ch_px, l_tex))
+
+                        # --- Bake Upper / Overhead Chunk (z = 200) if any star tiles exist ---
+                        if has_upper:
+                            u_tex = sdl2.SDL_CreateTexture(
+                                sdlr,
+                                sdl2.SDL_PIXELFORMAT_ARGB8888,
+                                sdl2.SDL_TEXTUREACCESS_TARGET,
+                                cw_px,
+                                ch_px,
+                            )
+                            sdl2.SDL_SetRenderTarget(sdlr, u_tex)
+                            sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 0)
+                            sdl2.SDL_RenderClear(sdlr)
+                            for z_l in range(min(3, mz)):
+                                for ty in range(cy0, cy0 + ch_t):
+                                    dy = (ty - cy0) * 32
+                                    for tx in range(cx0, cx0 + cw_t):
+                                        tid = md[tx, ty, z_l]
+                                        if tid > 0 and tid < flags_len and (flags_data[tid] & 0x0010) != 0:
+                                            _draw_single_tile(tid, (tx - cx0) * 32, dy, af, ty, tx, z_l)
+                            sdl2.SDL_SetTextureBlendMode(u_tex, premult_blend)
+                            upper_chunks.append((cx0 * 32, cy0 * 32, cw_px, ch_px, u_tex))
+
+                self._baked_frames.append((lower_chunks, upper_chunks))
+        finally:
+            # Restore standard blend mode on cached bitmap textures
+            for i in range(min(9, len(self._bitmaps))):
+                bmp = self._bitmaps[i]
+                if bmp is not None and not bmp.disposed() and bmp._cached_texture is not None:
+                    sdl2.SDL_SetTextureBlendMode(bmp._cached_texture.tx, sdl2.SDL_BLENDMODE_BLEND)
+            sdl2.SDL_SetRenderTarget(sdlr, prev_target)
+            if prev_clip_enabled:
+                sdl2.SDL_RenderSetClipRect(sdlr, prev_clip)
+
+        self._baked_key = key
+
     def render(self, renderer: Any) -> None:
+        self._render_pass(renderer, upper=False)
+
+    def _render_pass(self, renderer: Any, upper: bool = False) -> None:
         if not self._visible or self._disposed or self._map_data is None:
             return
         md = self._map_data
@@ -929,66 +1563,62 @@ class Tilemap(Renderable):
         if mw <= 0 or mh <= 0:
             return
 
-        vp = self._viewport
-        vx = int(vp._rect.x - vp._ox) if vp else 0
-        vy = int(vp._rect.y - vp._oy) if vp else 0
-        ox = int(self._ox)
-        oy = int(self._oy)
+        self._ensure_baked(renderer)
+        if not self._baked_frames:
+            return
 
         from .graphics import Graphics
 
-        sw, sh = Graphics.width(), Graphics.height()
-        start_tx = max(0, ox // 32)
-        end_tx = min(mw, (ox + sw) // 32 + 2)
-        start_ty = max(0, oy // 32)
-        end_ty = min(mh, (oy + sh) // 32 + 2)
-        anim_frame = (int(Graphics._props.get("frame_count", 0)) // 30) % 3
+        # RGSS3 water animation ping-pongs 0 -> 1 -> 2 -> 1 every 16/30 frames
+        step = (int(Graphics._props.get("frame_count", 0)) // 20) % 4
+        anim_idx = (0, 1, 2, 1)[step] if len(self._baked_frames) > 1 else 0
+        lower_chunks, upper_chunks = self._baked_frames[anim_idx]
+        chunks = upper_chunks if upper else lower_chunks
 
-        bitmaps = self._bitmaps
-        for z in (0, 1, 2):
+        vp = self._viewport
+        vx = int(vp._rect.x - vp._ox) if vp else 0
+        vy = int(vp._rect.y - vp._oy) if vp else 0
+        vw = int(vp._rect.width) if vp else Graphics.width()
+        vh = int(vp._rect.height) if vp else Graphics.height()
+        ox = int(self._ox)
+        oy = int(self._oy)
+
+        # RGSS3 wraps horizontal/vertical map scrolling when ox/oy exceed bounds or go negative
+        map_w_px = mw * 32
+        map_h_px = mh * 32
+        sdlr = renderer.sdlrenderer
+
+        for cpx, cpy, cw_px, ch_px, tex in chunks:
+            dx = vx + cpx - ox
+            dy = vy + cpy - oy
+            if dx + cw_px <= vx or dx >= vx + vw or dy + ch_px <= vy or dy >= vy + vh:
+                # Check wrapped positions if map scrolls seamlessly
+                pass
+            dst_r = sdl2.SDL_Rect(dx, dy, cw_px, ch_px)
+            if dx + cw_px > vx and dx < vx + vw and dy + ch_px > vy and dy < vy + vh:
+                sdl2.SDL_RenderCopy(sdlr, tex, None, dst_r)
+
+        # Render flash_data overlay on the lower pass if present
+        if not upper and self._flash_data is not None:
+            fd = self._flash_data
+            alpha = int(64 + 64 * abs(((int(Graphics._props.get("frame_count", 0)) % 40) - 20) / 20.0))
+            sdl2.SDL_SetRenderDrawBlendMode(sdlr, sdl2.SDL_BLENDMODE_BLEND)
+            start_tx = max(0, ox // 32)
+            end_tx = min(fd.xsize, (ox + vw) // 32 + 2)
+            start_ty = max(0, oy // 32)
+            end_ty = min(fd.ysize, (oy + vh) // 32 + 2)
             for ty in range(start_ty, end_ty):
                 dy = vy + ty * 32 - oy
                 for tx in range(start_tx, end_tx):
-                    tid = md[tx, ty, z]
-                    if tid <= 0:
-                        continue
-                    dx = vx + tx * 32 - ox
-                    if tid < 2048:
-                        sheet_idx, sx, sy = self._resolve_normal_tile(tid)
-                        if sheet_idx < 0 or sheet_idx >= len(bitmaps):
-                            continue
-                        bmp = bitmaps[sheet_idx]
-                        if bmp is None or bmp.disposed():
-                            continue
-                        tex = bmp.get_texture(renderer)
-                        if not tex:
-                            continue
-                        sdl2.SDL_SetTextureAlphaMod(tex.tx, 255)
-                        sdl2.SDL_SetTextureBlendMode(tex.tx, sdl2.SDL_BLENDMODE_BLEND)
-                        renderer.copy(
-                            tex,
-                            srcrect=(sx, sy, 32, 32),
-                            dstrect=(dx, dy, 32, 32),
+                    val = fd[tx, ty]
+                    if val > 0:
+                        r = ((val >> 8) & 0xF) * 17
+                        g_c = ((val >> 4) & 0xF) * 17
+                        b = (val & 0xF) * 17
+                        sdl2.SDL_SetRenderDrawColor(sdlr, r, g_c, b, alpha)
+                        sdl2.SDL_RenderFillRect(
+                            sdlr, sdl2.SDL_Rect(vx + tx * 32 - ox, dy, 32, 32)
                         )
-                    else:
-                        sheet_idx, bx, by, table, pat = self._resolve_autotile(
-                            tid, anim_frame
-                        )
-                        if sheet_idx < 0 or sheet_idx >= len(bitmaps):
-                            continue
-                        bmp = bitmaps[sheet_idx]
-                        if bmp is None or bmp.disposed():
-                            continue
-                        tex = bmp.get_texture(renderer)
-                        if not tex:
-                            continue
-                        sdl2.SDL_SetTextureAlphaMod(tex.tx, 255)
-                        sdl2.SDL_SetTextureBlendMode(tex.tx, sdl2.SDL_BLENDMODE_BLEND)
-                        q = table[pat % len(table)]
-                        renderer.copy(tex, srcrect=(bx + q[0][0] * 16, by + q[0][1] * 16, 16, 16), dstrect=(dx, dy, 16, 16))
-                        renderer.copy(tex, srcrect=(bx + q[1][0] * 16, by + q[1][1] * 16, 16, 16), dstrect=(dx + 16, dy, 16, 16))
-                        renderer.copy(tex, srcrect=(bx + q[2][0] * 16, by + q[2][1] * 16, 16, 16), dstrect=(dx, dy + 16, 16, 16))
-                        renderer.copy(tex, srcrect=(bx + q[3][0] * 16, by + q[3][1] * 16, 16, 16), dstrect=(dx + 16, dy + 16, 16, 16))
 
     @staticmethod
     def _resolve_normal_tile(tid: int) -> tuple[int, int, int]:
@@ -1153,14 +1783,69 @@ class Window(Renderable):
         if self._cursor_rect and self._windowskin:
             self._render_cursor(renderer, wx, wy)
 
-    def _render_cursor(self, renderer: Any, wx: int, wy: int) -> None:
-        """Draw the cursor rectangle from the windowskin.
+        # Draw scroll arrows and message pause indicator
+        if self._windowskin:
+            self._render_arrows_and_pause(renderer, wx, wy, ww, wh)
 
-        RPG Maker VX Ace windowskin cursor region: (64, 64, 32, 32).
-        9-slice: corners 4x4, edges 4px wide/tall, center stretched.
-        The cursor is positioned relative to the window's contents area
-        (offset by padding).
-        """
+    def _render_arrows_and_pause(
+        self, renderer: Any, wx: int, wy: int, ww: int, wh: int
+    ) -> None:
+        """Render scroll arrows (`arrows_visible`) and message `pause` indicator."""
+        skin = self._windowskin
+        if skin is None or skin._sdl_surface is None:
+            return
+        texture = skin.get_texture(renderer)
+        if texture is None:
+            return
+        from .graphics import Graphics
+
+        fc = int(Graphics._props.get("frame_count", 0))
+        sdl2.SDL_SetTextureColorMod(texture.tx, 255, 255, 255)
+        sdl2.SDL_SetTextureAlphaMod(texture.tx, 255)
+
+        if self._arrows_visible and self._contents and self._opacity > 0:
+            pad = int(self._padding)
+            cw = max(0, ww - pad * 2)
+            ch = max(0, wh - pad - int(self._padding_bottom))
+            ox = int(self._ox)
+            oy = int(self._oy)
+            if self._contents.height() - oy > ch:
+                renderer.copy(
+                    texture,
+                    srcrect=(88, 40, 16, 8),
+                    dstrect=(wx + ww // 2 - 8, wy + wh - 12, 16, 8),
+                )
+            if oy > 0:
+                renderer.copy(
+                    texture,
+                    srcrect=(88, 16, 16, 8),
+                    dstrect=(wx + ww // 2 - 8, wy + 4, 16, 8),
+                )
+            if self._contents.width() - ox > cw:
+                renderer.copy(
+                    texture,
+                    srcrect=(104, 24, 8, 16),
+                    dstrect=(wx + ww - 12, wy + wh // 2 - 8, 8, 16),
+                )
+            if ox > 0:
+                renderer.copy(
+                    texture,
+                    srcrect=(80, 24, 8, 16),
+                    dstrect=(wx + 4, wy + wh // 2 - 8, 8, 16),
+                )
+
+        if self._pause:
+            p_frame = (fc // 8) % 4
+            psx = 96 + (p_frame % 2) * 16
+            psy = 64 + (p_frame // 2) * 16
+            renderer.copy(
+                texture,
+                srcrect=(psx, psy, 16, 16),
+                dstrect=(wx + ww // 2 - 8, wy + wh - 16, 16, 16),
+            )
+
+    def _render_cursor(self, renderer: Any, wx: int, wy: int) -> None:
+        """Draw the cursor rectangle from the windowskin (with RGSS3 active pulse)."""
         cr = self._cursor_rect
         if cr is None:
             return
@@ -1175,47 +1860,50 @@ class Window(Renderable):
         if texture is None:
             return
 
+        from .graphics import Graphics
+
+        fc = int(Graphics._props.get("frame_count", 0))
+        if self._active:
+            step = (fc % 40)
+            tri = step if step < 20 else (40 - step)
+            c_alpha = max(128, 255 - tri * 4)
+        else:
+            c_alpha = 128
+        sdl2.SDL_SetTextureColorMod(texture.tx, 255, 255, 255)
+        sdl2.SDL_SetTextureAlphaMod(texture.tx, c_alpha)
+
         pad = int(self._padding)
         cx = wx + pad + int(cr.x)
         cy = wy + pad + int(cr.y)
 
         # 9-slice from (64, 64, 32, 32), border thickness 2px
-        b = 2  # border thickness
-        sx, sy = 64, 64  # source origin in windowskin
-        sw, sh = 32, 32  # source size
-        iw, ih = sw - b * 2, sh - b * 2  # interior size (28x28)
+        b = 2
+        sx, sy = 64, 64
+        sw, sh = 32, 32
+        iw, ih = sw - b * 2, sh - b * 2
 
-        # Center: stretch interior only
         if cw > b * 2 and ch > b * 2:
             renderer.copy(
                 texture,
                 srcrect=(sx + b, sy + b, iw, ih),
                 dstrect=(cx + b, cy + b, cw - b * 2, ch - b * 2),
             )
-        # Corners: fixed size
         renderer.copy(texture, srcrect=(sx, sy, b, b), dstrect=(cx, cy, b, b))
         renderer.copy(texture, srcrect=(sx + sw - b, sy, b, b), dstrect=(cx + cw - b, cy, b, b))
         renderer.copy(texture, srcrect=(sx, sy + sh - b, b, b), dstrect=(cx, cy + ch - b, b, b))
         renderer.copy(texture, srcrect=(sx + sw - b, sy + sh - b, b, b), dstrect=(cx + cw - b, cy + ch - b, b, b))
-        # Top/bottom edges: stretch horizontally only
         if cw > b * 2:
             renderer.copy(texture, srcrect=(sx + b, sy, iw, b), dstrect=(cx + b, cy, cw - b * 2, b))
             renderer.copy(texture, srcrect=(sx + b, sy + sh - b, iw, b), dstrect=(cx + b, cy + ch - b, cw - b * 2, b))
-        # Left/right edges: stretch vertically only
         if ch > b * 2:
             renderer.copy(texture, srcrect=(sx, sy + b, b, ih), dstrect=(cx, cy + b, b, ch - b * 2))
             renderer.copy(texture, srcrect=(sx + sw - b, sy + b, b, ih), dstrect=(cx + cw - b, cy + b, b, ch - b * 2))
+        sdl2.SDL_SetTextureAlphaMod(texture.tx, 255)
 
     def _render_background(
         self, renderer: Any, x: int, y: int, w: int, h: int
     ) -> None:
-        """Draw the window background using 9-slice from the windowskin.
-
-        RPG Maker VX Ace windowskin layout (128x128):
-        - (0, 0, 64, 64): Background pattern (tiled/stretched to fill)
-        - (64, 0, 64, 64): Window frame border (9-slice)
-          - Corners: 16x16, Edges: 16px wide/tall
-        """
+        """Draw the window background (gradient + tone + tiled pattern) and 9-slice border."""
         skin = self._windowskin
         if skin is None or skin._sdl_surface is None:
             return
@@ -1223,18 +1911,60 @@ class Window(Renderable):
         if texture is None:
             return
 
-        # Background: stretch the top-left 64x64 region to fill the window
-        renderer.copy(
-            texture,
-            srcrect=(0, 0, 64, 64),
-            dstrect=(x, y, w, h),
-        )
+        win_op = max(0, min(255, int(self._opacity)))
+        back_op = max(0, min(255, int(self._back_opacity)))
+        bg_alpha = (win_op * back_op) // 255
 
-        # Frame: 9-slice border from (64, 0) 64x64 region
-        # Corners are 16x16, edges are 16px wide/tall
-        # Top-left corner
+        bx, by, bw, bh = x + 2, y + 2, max(0, w - 4), max(0, h - 4)
+        if bg_alpha > 0 and bw > 0 and bh > 0:
+            tone = self._tone
+            tr = int(tone._red) if tone is not None else 0
+            tg = int(tone._green) if tone is not None else 0
+            tb = int(tone._blue) if tone is not None else 0
+            sdl2.SDL_SetTextureColorMod(
+                texture.tx,
+                max(0, min(255, 255 + min(0, tr))),
+                max(0, min(255, 255 + min(0, tg))),
+                max(0, min(255, 255 + min(0, tb))),
+            )
+            sdl2.SDL_SetTextureAlphaMod(texture.tx, bg_alpha)
+            renderer.copy(
+                texture,
+                srcrect=(0, 0, 64, 64),
+                dstrect=(bx, by, bw, bh),
+            )
+            # Positive window tone highlight
+            if tr > 0 or tg > 0 or tb > 0:
+                sdlr = renderer.sdlrenderer
+                sdl2.SDL_SetRenderDrawBlendMode(sdlr, sdl2.SDL_BLENDMODE_ADD)
+                sdl2.SDL_SetRenderDrawColor(
+                    sdlr,
+                    min(255, max(0, tr) * bg_alpha // 255),
+                    min(255, max(0, tg) * bg_alpha // 255),
+                    min(255, max(0, tb) * bg_alpha // 255),
+                    255,
+                )
+                sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(bx, by, bw, bh))
+                sdl2.SDL_SetRenderDrawBlendMode(sdlr, sdl2.SDL_BLENDMODE_BLEND)
+
+            # Tiled pattern overlay from (0, 64, 64, 64)
+            if skin.height() >= 128:
+                sdl2.SDL_SetTextureColorMod(texture.tx, 255, 255, 255)
+                sdl2.SDL_SetTextureAlphaMod(texture.tx, bg_alpha)
+                for ty_off in range(0, bh, 64):
+                    th_p = min(64, bh - ty_off)
+                    for tx_off in range(0, bw, 64):
+                        tw_p = min(64, bw - tx_off)
+                        renderer.copy(
+                            texture,
+                            srcrect=(0, 64, tw_p, th_p),
+                            dstrect=(bx + tx_off, by + ty_off, tw_p, th_p),
+                        )
+
+        # Frame: 9-slice border from (64, 0) 64x64 region at window opacity
+        sdl2.SDL_SetTextureColorMod(texture.tx, 255, 255, 255)
+        sdl2.SDL_SetTextureAlphaMod(texture.tx, win_op)
         renderer.copy(texture, srcrect=(64, 0, 16, 16), dstrect=(x, y, 16, 16))
-        # Top-right corner
         renderer.copy(
             texture, srcrect=(112, 0, 16, 16), dstrect=(x + w - 16, y, 16, 16)
         )
@@ -1276,6 +2006,7 @@ class Window(Renderable):
                 srcrect=(112, 16, 16, 32),
                 dstrect=(x + w - 16, y + 16, 16, h - 32),
             )
+        sdl2.SDL_SetTextureAlphaMod(texture.tx, 255)
 
     def standard_padding(self) -> int:
         """Ruby ``Window_Base#standard_padding``."""

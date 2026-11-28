@@ -110,95 +110,31 @@ class _DefinitionStatements:
         """
         self._context_stack.append("module")
         name_node = node.child_by_field_name("name")
-
-        # Scoped module def: `module A::B` -> reopen A, define B nested inside.
-        if name_node is not None and name_node.type == "scope_resolution":
-            scope_node = name_node.child_by_field_name("scope")
-            inner_node = name_node.child_by_field_name("name")
-            scope_name = self.sanitize_name(self.get_text(scope_node))
-            inner_name = self.sanitize_name(self.get_text(inner_node))
-
-            body_node = node.child_by_field_name("body")
-            this_body = self._collect_class_constants(body_node, inner_name)
-            prev_class_name = self.current_class_name
-            self.current_class_name = inner_name
-            self._class_name_stack.append(scope_name)
-            self._class_name_stack.append(inner_name)
-            self._current_body_constants.append(this_body)
-            body: list[ast.stmt] = []
-            if body_node:
-                results = self.walk(body_node)
-                if isinstance(results, list):
-                    body.extend(r for r in results if isinstance(r, ast.stmt))
-                elif isinstance(results, ast.stmt):
-                    body.append(results)
-            self._current_body_constants.pop()
-            self._class_name_stack.pop()
-            self._class_name_stack.pop()
-            self.current_class_name = prev_class_name
-            self._context_stack.pop()
-            if not body:
-                body = [ast.Pass()]
-
-            # _base_A = globals().get('A', object); class A(_base_A):
-            #     _base_B = getattr(_base_A, 'B', object); class B(_base_B): <body>
-            scope_base = f"_base_{scope_name}"
-            assign_scope_base = ast.Assign(
-                targets=[ast.Name(id=scope_base, ctx=ast.Store())],
-                value=ast.Call(
-                    func=ast.Attribute(
-                        value=ast.Call(
-                            func=ast.Name(id="globals", ctx=ast.Load()),
-                            args=[],
-                            keywords=[],
-                        ),
-                        attr="get",
-                        ctx=ast.Load(),
-                    ),
-                    args=[
-                        ast.Constant(value=scope_name),
-                        ast.Name(id="RubyObject", ctx=ast.Load()),
-                    ],
-                    keywords=[],
-                ),
-            )
-            inner_base = f"_base_{inner_name}"
-            assign_inner_base = ast.Assign(
-                targets=[ast.Name(id=inner_base, ctx=ast.Store())],
-                value=ast.Call(
-                    func=ast.Name(id="getattr", ctx=ast.Load()),
-                    args=[
-                        ast.Name(id=scope_base, ctx=ast.Load()),
-                        ast.Constant(value=inner_name),
-                        ast.Name(id="RubyObject", ctx=ast.Load()),
-                    ],
-                    keywords=[],
-                ),
-            )
-            inner_class = ast.ClassDef(
-                name=inner_name,
-                bases=[ast.Name(id=inner_base, ctx=ast.Load())],
-                keywords=[],
-                body=body,
-                decorator_list=[],
-            )
-            scope_class = ast.ClassDef(
-                name=scope_name,
-                bases=[ast.Name(id=scope_base, ctx=ast.Load())],
-                keywords=[],
-                body=[assign_inner_base, inner_class],
-                decorator_list=[],
-            )
-            return [assign_scope_base, scope_class]
-
         name = self.sanitize_name(self.get_text(name_node))
+
+        scoped_chain: list[str] | None = None
+        if name_node is not None and name_node.type == "scope_resolution":
+            scoped_chain = []
+            cur = name_node
+            while cur is not None and cur.type == "scope_resolution":
+                inner = cur.child_by_field_name("name")
+                scoped_chain.insert(0, self.sanitize_name(self.get_text(inner)))
+                cur = cur.child_by_field_name("scope")
+            if cur is not None:
+                scoped_chain.insert(0, self.sanitize_name(self.get_text(cur)))
+
         body_node = node.child_by_field_name("body")
         this_body = self._collect_class_constants(body_node, name)
+        if scoped_chain is not None:
+            leaf = scoped_chain[-1]
+            self._class_constants.setdefault(leaf, set()).update(
+                self._class_constants.get(name, set())
+            )
         prev_class_name = self.current_class_name
         self.current_class_name = name
         self._class_name_stack.append(name)
         self._current_body_constants.append(this_body)
-        body = []
+        body: list[ast.stmt] = []
         if body_node:
             results = self.walk(body_node)
             if isinstance(results, list):
@@ -212,7 +148,6 @@ class _DefinitionStatements:
         if not body:
             body = [ast.Pass()]
 
-        # Reopening pattern: _base_X = globals().get('X', RubyObject); class X(_base_X):
         base_var_name = f"_base_{name}"
         assign_base = ast.Assign(
             targets=[ast.Name(id=base_var_name, ctx=ast.Store())],
@@ -251,6 +186,21 @@ class _DefinitionStatements:
                 keywords=[],
             ),
         )
+        if scoped_chain is not None and len(scoped_chain) >= 2:
+            register_call = ast.Expr(
+                value=ast.Call(
+                    func=ast.Name(id="_register_scoped", ctx=ast.Load()),
+                    args=[
+                        ast.List(
+                            elts=[ast.Constant(value=c) for c in scoped_chain],
+                            ctx=ast.Load(),
+                        ),
+                        ast.Name(id=name, ctx=ast.Load()),
+                    ],
+                    keywords=[],
+                )
+            )
+            return [assign_base, class_def, reopen_assign, register_call]
         return [assign_base, class_def, reopen_assign]
 
     def visit_class(self, node: Node) -> WalkResult:

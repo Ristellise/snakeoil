@@ -185,13 +185,9 @@ class _IncludeApplier:
             added = False
             try:
                 if module not in owner.__bases__:
-                    # If the class defines __init__ itself, put module BEFORE
-                    # existing bases so super() goes through the module.
-                    # If not, put module AFTER so the base's __init__ is found.
-                    if "__init__" in owner.__dict__:
-                        owner.__bases__ = (module,) + owner.__bases__
-                    else:
-                        owner.__bases__ = owner.__bases__ + (module,)
+                    # In Ruby, included modules precede the superclass in the
+                    # ancestor chain (C3 MRO places module -> superclass -> RubyObject).
+                    owner.__bases__ = (module,) + owner.__bases__
                     added = True
             except TypeError:
                 pass

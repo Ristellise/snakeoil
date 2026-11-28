@@ -93,6 +93,13 @@ class TASPlayer:
                     self._add_event(frame, "exit", "")
                 elif cmd == "seed":
                     self._add_event(frame, "seed", parts[1])
+                elif cmd in ("teleport", "tp"):
+                    # teleport <map_id> <x> <y> [dir]
+                    mid = int(parts[1])
+                    tx = int(parts[2])
+                    ty = int(parts[3])
+                    tdir = int(parts[4]) if len(parts) > 4 else 2
+                    self._add_event(frame, "teleport", f"{mid},{tx},{ty},{tdir}")
                 else:
                     print(
                         f"[TAS] WARNING: unknown command '{cmd}' "
@@ -157,6 +164,17 @@ class TASPlayer:
 
                 set_initial_seed(int(key))
                 print(f"[TAS] frame {self._frame}: seed {key}", file=sys.stderr)
+            elif action == "teleport":
+                from engine.ruby import g
+
+                mid, tx, ty, tdir = (int(v) for v in key.split(","))
+                print(
+                    f"[TAS] frame {self._frame}: teleport map={mid} ({tx}, {ty}) dir={tdir}",
+                    file=sys.stderr,
+                )
+                if getattr(g, "game_player", None) is not None and getattr(g, "game_map", None) is not None:
+                    g.game_player.reserve_transfer(mid, tx, ty, tdir)
+                    g.game_player.perform_transfer()
 
         # Auto-repeat for held keys (matches engine Input timing:
         # first repeat at hold_frames=30, then every 6 frames)

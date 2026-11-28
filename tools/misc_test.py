@@ -722,6 +722,59 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         self.assertEqual(ns["idx_val"], 2)
         self.assertEqual(ns["upd_cnt"], 1)
 
+    def test_scoped_modules_include_mro_and_positional_sprintf(self) -> None:
+        out = transpile(
+            "module Outer\n"
+            "  module Mid\n"
+            "    VAL = 10\n"
+            "  end\n"
+            "end\n"
+            "module Outer::Mid::Leaf\n"
+            "  WIDTH = 640\n"
+            "end\n"
+            "module InitMod\n"
+            "  def initialize(tag)\n"
+            "    super()\n"
+            "    @tag = tag\n"
+            "  end\n"
+            "end\n"
+            "class BaseWin\n"
+            "  def initialize\n"
+            "    @base_ok = true\n"
+            "  end\n"
+            "end\n"
+            "class SubWin < BaseWin\n"
+            "  include InitMod\n"
+            "  include Outer::Mid::Leaf\n"
+            "  attr_reader :tag, :base_ok\n"
+            "  def w\n"
+            "    WIDTH\n"
+            "  end\n"
+            "  def lazy_vol(s)\n"
+            "    @vol = 80\n"
+            "    (@true_vol ||= @vol) * s / 100\n"
+            "  end\n"
+            "end\n"
+            'sw = SubWin.new("main")\n'
+            "sw_tag = sw.tag\n"
+            "sw_base = sw.base_ok\n"
+            "sw_w = sw.w\n"
+            "sw_vol = sw.lazy_vol(50)\n"
+            "cnt = [nil, BaseWin, nil, false].count { |o| o }\n"
+            "sq = '\\T[%4$3d\\'%3$02d]'\n"
+            "pos_fmt = sprintf(\"%4$3d'%3$02d\", 11, 22, 5, 1)\n"
+        )
+        ns = exec_namespace()
+        ns["sprintf"] = ruby.sprintf
+        exec(out, ns)
+        self.assertEqual(str(ns["sw_tag"]), "main")
+        self.assertEqual(ns["sw_base"], True)
+        self.assertEqual(ns["sw_w"], 640)
+        self.assertEqual(ns["sw_vol"], 40)
+        self.assertEqual(ns["cnt"], 1)
+        self.assertEqual(str(ns["sq"]), "\\T[%4$3d'%3$02d]")
+        self.assertEqual(str(ns["pos_fmt"]), "  1'05")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -222,6 +222,7 @@ class Table:
         self.ysize = ysize
         self.zsize = zsize
         self.data = [0] * (xsize * ysize * zsize)
+        self._version = 0
 
     def _flat_index(self, args: tuple) -> int:
         """Compute the flat array index for a (x, y, z) tuple."""
@@ -255,6 +256,7 @@ class Table:
             self.data[self._flat_index(key)] = value
         else:
             self.data[key] = value
+        self._version = getattr(self, "_version", 0) + 1
 
     def resize(self, x: int, y: int = 1, z: int = 1) -> None:
         """Resize the table, preserving overlapping data."""
@@ -263,6 +265,7 @@ class Table:
 
         self.xsize, self.ysize, self.zsize = x, y, z
         self.data = [0] * (x * y * z)
+        self._version = getattr(self, "_version", 0) + 1
 
         # Naive copy (re-mapping data)
         for i in range(min(x, old_x)):

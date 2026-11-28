@@ -492,7 +492,7 @@ def load_data(filename: str) -> Any:
             return None
 
     archive.log_missing_asset("data", str(filename))
-    return None
+    raise FileNotFoundError(str(filename))
 
 
 def msgbox(msg: Any) -> None:

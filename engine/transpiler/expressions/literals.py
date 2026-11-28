@@ -202,6 +202,7 @@ class _LiteralExpressions:
     def _resolve_string(self, node: Node) -> ast.expr:
         parts: list[ast.expr] = []
         byte_buf: bytearray = bytearray()
+        is_single_quoted = bool(node.children and node.children[0].text == b"'")
 
         def _flush_bytes() -> None:
             if not byte_buf:
@@ -216,7 +217,13 @@ class _LiteralExpressions:
         for child in node.children:
             if child.type == "string_content":
                 _flush_bytes()
-                parts.append(ast.Constant(value=self.get_text(child)))
+                txt = self.get_text(child)
+                if is_single_quoted:
+                    # Ruby single-quoted strings unescape only \\ and \'
+                    import re as _re
+
+                    txt = _re.sub(r"\\([\\'])", r"\1", txt)
+                parts.append(ast.Constant(value=txt))
             elif child.type == "escape_sequence":
                 dec = self._decode_escape(self.get_text(child))
                 if isinstance(dec, int):

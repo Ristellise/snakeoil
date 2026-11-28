@@ -563,6 +563,23 @@ class Array(list):
     def count(self, *args: Any) -> int:
         """Ruby ``Array#count`` — count elements, or count matching, or count block-true."""
         if args:
+            from engine.core.block_iter import BreakFromBlock, NextFromBlock
+            from .functions import _ruby_truthy
+            from .metaprogramming import _is_block
+
+            if _is_block(args[-1]) and len(args) == 1:
+                block = args[0]
+                n = 0
+                for item in list(self):
+                    try:
+                        res = block(item)
+                    except NextFromBlock as e:
+                        res = e.value
+                    except BreakFromBlock:
+                        break
+                    if _ruby_truthy(res):
+                        n += 1
+                return n
             return sum(1 for item in list(self) if item == args[0])
         return len(self)
 

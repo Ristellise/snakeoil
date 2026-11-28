@@ -36,6 +36,12 @@ Pass any RPG Maker game folder, `.rgss3a` archive, or `Game.exe` path. On first 
 # Pre-download and unpack the RPGVXAce RTP into .rtp/RPGVXAce
 .venv/bin/python main.py --download-rtp
 
+# Render an entire map (1:1 full pixel resolution) to a PNG
+.venv/bin/python main.py "/path/to/My Game" --render-map 3 map003.png
+
+# Boot directly onto a specific map and (x, y) coordinate
+.venv/bin/python main.py "/path/to/My Game" --teleport 3,13,12
+
 # Extract and transpile only (without opening a window)
 .venv/bin/python main.py "/path/to/My Game" --transpile-only
 

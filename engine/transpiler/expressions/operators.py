@@ -46,7 +46,7 @@ class _OperatorExpressions:
     def _resolve_operator_assignment(self, node: Node) -> ast.expr:
         # Ruby `x op= y` is an expression (returns new value).
         # For local variables: use walrus → (x := x op y)
-        # For instance vars (@x): use _augassign_attr(self, 'x', op, y)
+        # For instance vars (@x): use _augassign_attr(self, '_x', op, y)
         left = node.child_by_field_name("left")
         right = node.child_by_field_name("right")
         op_text = self.get_text(node.child_by_field_name("operator"))
@@ -63,10 +63,36 @@ class _OperatorExpressions:
             "^=": "^",
             "<<=": "<<",
             ">>=": ">>",
+            "||=": "||",
+            "&&=": "&&",
         }
         py_op = op_map.get(op_text, "+")
         if left and left.type == "identifier":
             name = self.sanitize_name(self.get_text(left))
+            if py_op == "||":
+                return ast.IfExp(
+                    test=ast.Call(
+                        func=ast.Name(id="_ruby_truthy", ctx=ast.Load()),
+                        args=[ast.Name(id=name, ctx=ast.Load())],
+                        keywords=[],
+                    ),
+                    body=ast.Name(id=name, ctx=ast.Load()),
+                    orelse=ast.NamedExpr(
+                        target=ast.Name(id=name, ctx=ast.Store()), value=value
+                    ),
+                )
+            if py_op == "&&":
+                return ast.IfExp(
+                    test=ast.Call(
+                        func=ast.Name(id="_ruby_truthy", ctx=ast.Load()),
+                        args=[ast.Name(id=name, ctx=ast.Load())],
+                        keywords=[],
+                    ),
+                    body=ast.NamedExpr(
+                        target=ast.Name(id=name, ctx=ast.Store()), value=value
+                    ),
+                    orelse=ast.Name(id=name, ctx=ast.Load()),
+                )
             if py_op == "/":
                 # Ruby Integer/Integer → floor division; route to _ruby_div
                 return ast.NamedExpr(
@@ -97,7 +123,7 @@ class _OperatorExpressions:
                 ),
             )
         if left and left.type == "instance_variable":
-            attr_name = self.sanitize_name(self.get_text(left).lstrip("@"))
+            attr_name = "_" + self.sanitize_name(self.get_text(left).lstrip("@"))
             return ast.Call(
                 func=ast.Name(id="_augassign_attr", ctx=ast.Load()),
                 args=[

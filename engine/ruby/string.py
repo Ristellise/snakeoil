@@ -475,10 +475,7 @@ class RubyString(UserString):
         if isinstance(key, _REGEX_TYPES):
             m = key.search(data)
             if m:
-                from ._globals import g
-
-                for i, grp in enumerate(m.groups()):
-                    setattr(g, f"group_{i + 1}", grp)
+                self._set_match_globals(m)
                 return RubyString(m.group(0))
             return None
         if isinstance(key, tuple):
@@ -487,10 +484,7 @@ class RubyString(UserString):
                 m = key[0].search(data)
                 if m is None:
                     return None
-                from ._globals import g
-
-                for i, grp in enumerate(m.groups()):
-                    setattr(g, f"group_{i + 1}", grp)
+                self._set_match_globals(m)
                 capture = key[1] if len(key) > 1 else 0
                 try:
                     grp = m.group(capture)
@@ -516,12 +510,19 @@ class RubyString(UserString):
     # --- regex operations ---
 
     @staticmethod
-    def _call_sub_block(replacement: Any, m: re.Match) -> str:
-        """Set Ruby ``$1..$N`` globals from match *m* and invoke *replacement*."""
+    def _set_match_globals(m: re.Match) -> None:
+        """Populate Ruby ``$1..$9`` (`g.group_1`..) as ``RubyString | None``."""
         from ._globals import g
 
+        for k in range(1, 10):
+            setattr(g, f"group_{k}", None)
         for i, grp in enumerate(m.groups()):
             setattr(g, f"group_{i + 1}", RubyString(grp) if grp is not None else None)
+
+    @staticmethod
+    def _call_sub_block(replacement: Any, m: re.Match) -> str:
+        """Set Ruby ``$1..$N`` globals from match *m* and invoke *replacement*."""
+        RubyString._set_match_globals(m)
         res = replacement(RubyString(m.group(0)))
         return "" if res is None else str(res)
 
@@ -578,11 +579,14 @@ class RubyString(UserString):
         return result
 
     def match(self, pattern: Any) -> Any:
-        """Ruby ``match`` — return a Match object (re.Match) or nil."""
+        """Ruby ``match`` — return a Match object and populate ``$1..$N``."""
         rx = self._to_regex(pattern)
         if rx is None:
             return None
-        return rx.search(self.data)
+        m = rx.search(self.data)
+        if m:
+            self._set_match_globals(m)
+        return m
 
     def match_is(self, pattern: Any) -> bool:
         """Ruby ``match?`` — True if *pattern* matches."""
@@ -627,6 +631,7 @@ class RubyString(UserString):
             m = rx.search(data)
             if not m:
                 return None
+            self._set_match_globals(m)
             removed = m.group(0)
             self.data = data[: m.start()] + data[m.end():]
             return RubyString(removed)
@@ -828,10 +833,12 @@ class RubyString(UserString):
         return self
 
     def __mod__(self, args: Any) -> "RubyString":
-        """Ruby ``%`` — sprintf-style formatting (unpacks Array args)."""
+        """Ruby ``%`` — sprintf-style formatting (unpacks Array args, supports ``%N$``)."""
+        from .functions import sprintf
+
         if isinstance(args, list):
-            return RubyString(self.data % tuple(args))
-        return RubyString(self.data % args)
+            return sprintf(self.data, *args)
+        return sprintf(self.data, args)
 
     def __call__(self, *a: Any, **k: Any) -> "RubyString":
         """Return self so transpiled ``obj.str_attr()`` returns the live RubyString."""

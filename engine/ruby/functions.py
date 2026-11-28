@@ -111,18 +111,52 @@ def RE_MATCH(a: Any, b: Any) -> int | None:
         rx, target = re.compile(str(a)), str(b)
     match = rx.search(target)
     if match:
+        from .string import RubyString
+
+        for k in range(1, 10):
+            setattr(g, f"group_{k}", None)
         for i, group in enumerate(match.groups()):
-            setattr(g, f"group_{i + 1}", group)
+            setattr(g, f"group_{i + 1}", RubyString(group) if group is not None else None)
         return match.start()
     return None
 
 
-def sprintf(fmt: str, *args: Any) -> str:
-    """Ruby ``sprintf`` — C-style string formatting. Falls back to str(fmt) on error."""
-    try:
-        return fmt % args
-    except Exception:
-        return str(fmt)
+_POS_SPRINTF_RE = re.compile(r"%(\d+)\$([-+ #0]*\d*(?:\.\d+)?[diouxXeEfFgGaAcsp])")
+
+
+def sprintf(fmt: Any, *args: Any) -> Any:
+    """Ruby ``sprintf`` — C-style string formatting returning a ``RubyString``.
+
+    Supports POSIX positional specifiers (``%4$3d``, ``%3$02d``) and ignores
+    extra trailing arguments when *fmt* has fewer placeholders than *args*.
+    """
+    from .string import RubyString
+
+    fmt_s = str(fmt)
+    if "$" in fmt_s and _POS_SPRINTF_RE.search(fmt_s):
+        picked: list[Any] = []
+
+        def _repl_pos(m: re.Match) -> str:
+            idx = int(m.group(1)) - 1
+            picked.append(args[idx] if 0 <= idx < len(args) else 0)
+            return "%" + m.group(2)
+
+        rewritten = _POS_SPRINTF_RE.sub(_repl_pos, fmt_s)
+        try:
+            return RubyString(rewritten % tuple(picked))
+        except Exception:
+            return RubyString(fmt_s)
+
+    for end in range(len(args), -1, -1):
+        try:
+            return RubyString(fmt_s % args[:end])
+        except TypeError as e:
+            if "not all arguments converted" in str(e) and end > 0:
+                continue
+            break
+        except Exception:
+            break
+    return RubyString(fmt_s)
 
 
 def loop(func: Callable[[], Any]) -> None:
@@ -238,13 +272,20 @@ _AUG_OPS: dict[str, Callable[[Any, Any], Any]] = {
 
 
 def _augassign_attr(obj: Any, attr: str, op: str, value: Any) -> Any:
-    """Augmented assignment on an attribute, as an expression (returns new value).
-
-    Ruby ``@x += 1`` is an expression. Python ``self.x += 1`` is a statement.
-    This helper does ``obj.attr op= value`` and returns the new value, so it can
-    be used inside ``if`` conditions, method arguments, etc.
-    """
-    current = getattr(obj, attr)
+    """Augmented assignment on an attribute, as an expression (returns new value)."""
+    current = getattr(obj, attr, None)
+    if op == "||":
+        if _ruby_truthy(current):
+            return current
+        new = value() if callable(value) and getattr(value, "_is_lazy_rhs", False) else value
+        setattr(obj, attr, new)
+        return new
+    if op == "&&":
+        if not _ruby_truthy(current):
+            return current
+        new = value() if callable(value) and getattr(value, "_is_lazy_rhs", False) else value
+        setattr(obj, attr, new)
+        return new
     if op == "/":
         new = _ruby_div(current, value)
     else:
@@ -254,31 +295,33 @@ def _augassign_attr(obj: Any, attr: str, op: str, value: Any) -> Any:
 
 
 def _register_scoped(chain: list[str], cls: type) -> None:
-    """Register a scoped class (``A::B::C``) into its nested namespace.
-
-    After defining the flat-name class ``A__B__C``, this walks the scope chain
-    and sets ``A.B.C = cls`` so that ``A.B.C`` references resolve at runtime.
-    Creates intermediate modules/classes as empty placeholders if missing.
-    """
+    """Register a scoped class/module (``A::B::C``) into its nested namespace."""
     if len(chain) < 2:
         return
-    # Use the caller's globals (the shared namespace), not this module's.
     import sys
+    from .metaprogramming import RubyObject, _reopen_class
 
     caller_globals = sys._getframe(1).f_globals
-    # Walk the chain, creating/getting each level, setting the class at the end.
     obj: Any = caller_globals.get(chain[0])
     if obj is None:
-        # Create a placeholder class for the top-level scope if missing
-        obj = type(chain[0], (), {})
+        obj = type(chain[0], (RubyObject,), {})
         caller_globals[chain[0]] = obj
     for name in chain[1:-1]:
         inner = getattr(obj, name, None)
         if inner is None:
-            inner = type(name, (), {})
+            inner = type(name, (RubyObject,), {})
             setattr(obj, name, inner)
         obj = inner
-    setattr(obj, chain[-1], cls)
+    leaf_name = chain[-1]
+    existing = obj.__dict__.get(leaf_name) if isinstance(obj, type) else getattr(obj, leaf_name, None)
+    if isinstance(existing, type) and existing is not cls:
+        # Merge newly defined attributes/methods onto the pre-existing nested class/module
+        cls.__name__ = existing.__name__
+        merged = _reopen_class(cls, existing)
+        setattr(obj, leaf_name, merged)
+        caller_globals["__".join(chain)] = merged
+    else:
+        setattr(obj, leaf_name, cls)
 
 
 def _self_ref(class_name: str) -> Any:
@@ -745,34 +788,48 @@ def _const_get(mod: Any, name: str) -> Any:
 _eval_cache: dict[str, tuple[str, Any]] = {}
 
 
+TOPLEVEL_BINDING = object()
+
+
 def ruby_eval(code: Any, *_args: Any) -> Any:
-    """Ruby ``Kernel#eval`` — evaluate a Ruby string as code.
-
-    Transpiles the Ruby string to a Python AST (via tree-sitter), compiles it,
-    and executes it in the caller's scope (locals + globals merged). A single
-    expression returns its value; a statement sequence returns ``None`` (Ruby
-    ``nil``).
-
-    This is the only way to execute a Ruby string: Python's ``ast``/``eval``
-    cannot parse Ruby (``&&``, ``open?``, ``$vars`` are not Python). The
-    transpiler is the boundary — the code that runs is exactly what it emits,
-    the same boundary ``main.py`` uses to ``exec`` all 391 scripts.
-
-    Results are cached by source string so per-frame calls (damage formulas,
-    window-activity criteria) don't re-transpile on every call.
-    """
+    """Ruby ``Kernel#eval`` — evaluate a Ruby string as code."""
     if code is None:
         return None
-    src = str(code)
+    import sys
 
-    entry = _eval_cache.get(src)
+    src = str(code)
+    frame = sys._getframe(1)
+    merged_locals: dict[str, Any] = dict(frame.f_locals)
+    # If eval is called inside a Ruby block (_block_*), walk up to the enclosing
+    # method frame on the same receiver so outer method locals (e.g. x, y) that
+    # weren't captured as Python closure variables are visible to eval!
+    if frame.f_code.co_name.startswith("_block_"):
+        cur = frame.f_back
+        self_obj = merged_locals.get("self")
+        for _ in range(6):
+            if cur is None:
+                break
+            if self_obj is not None and cur.f_locals.get("self") is self_obj:
+                merged_locals = {**cur.f_locals, **merged_locals}
+                if not cur.f_code.co_name.startswith("_block_"):
+                    break
+            cur = cur.f_back
+
+    explicit_toplevel = bool(_args and _args[0] is TOPLEVEL_BINDING)
+    has_self = ("self" in merged_locals) and not explicit_toplevel
+    local_keys = frozenset(merged_locals.keys()) if has_self else frozenset()
+    cache_key = (src, has_self, local_keys)
+
+    entry = _eval_cache.get(cache_key)
     if entry is None:
         from engine.transpiler import SnakeOilTranspiler
 
         transpiler = SnakeOilTranspiler()
+        if has_self:
+            transpiler._context_stack.append("method")
+            transpiler._local_scope.append(set(local_keys))
         body = transpiler.compile_to_body(src.encode())
         if len(body) == 1 and isinstance(body[0], _ast.Expr):
-            # Single expression — compile in eval mode so it returns a value.
             compiled = compile(
                 _ast.Expression(body=body[0].value), "<ruby_eval>", "eval"
             )
@@ -782,12 +839,9 @@ def ruby_eval(code: Any, *_args: Any) -> Any:
             _ast.fix_missing_locations(mod)
             compiled = compile(mod, "<ruby_eval>", "exec")
             entry = ("exec", compiled)
-        _eval_cache[src] = entry
+        _eval_cache[cache_key] = entry
 
-    import sys
-
-    frame = sys._getframe(1)
-    namespace = {**frame.f_globals, **frame.f_locals}
+    namespace = {**frame.f_globals, **merged_locals}
 
     kind, compiled = entry
     if kind == "eval":
