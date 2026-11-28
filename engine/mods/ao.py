@@ -1,64 +1,27 @@
-"""`ao` mod — Soft wall/ceiling ambient occlusion & abyss drop-off bevels.
+"""`ao` mod — Directional +5px extended & Dual-Kawase-softened shadow mask + wall-base AO.
 
-Runs once during `Tilemap` GPU chunk baking (zero per-frame runtime cost).
-Adds:
-1. Soft multi-step contact shadow at the base of `A3`/`A4` wall faces where
-   they meet walkable floor below.
-2. Subtle eave/overhang shading along `A4` ceiling edges.
-3. Stepped dark bevel/lip where walkable floor meets black abyss/void tiles
-   (e.g. Shift-painted chasms like Map 122) when no cliff stamp covers the edge.
+When `--mods ao` is active, instead of drawing razor-sharp 16x16 blocky Layer-3
+shadow rectangles, `Tilemap` bakes a padded shadow-mask texture per chunk:
+1. Draws all RGSS3 Layer-3 shadow quads (`md[tx, ty, 3] & 0x0F`).
+2. Directionally detects open cast edges (East / South / SE where a shadowed
+   16x16 sub-quad borders an unshadowed sub-quad) and extends the shadow mask
+   outward by 5 pixels, plus a subtle 5px south contact shadow at wall bases.
+3. Blurs the extended mask on the GPU via a Dual Kawase downsample + upsample
+   pass (~5px smooth penumbra), reinforces the wall-contact core so no light
+   leaks between wall and shadow, clears unshadowed wall/ceiling casters so
+   blur never bleeds backward onto walls, and multiplies `(1 - S)` onto the
+   ground chunk while preserving chunk alpha.
 """
 
 from __future__ import annotations
 
-import ctypes
 from typing import Any
 
 import sdl2
 
 
-def _detect_dark_a5_tiles(a5_bmp: Any) -> set[int]:
-    """Return the set of `TileA5` tile IDs (`1536..1663`) that are solid near-black void."""
-    dark_ids: set[int] = set()
-    if a5_bmp is None or a5_bmp.disposed() or not a5_bmp._sdl_surface:
-        return dark_ids
-    conv = sdl2.SDL_ConvertSurfaceFormat(
-        a5_bmp._sdl_surface, sdl2.SDL_PIXELFORMAT_ARGB8888, 0
-    )
-    if not conv:
-        return dark_ids
-    try:
-        s = conv.contents
-        w, h, pitch = int(s.w), int(s.h), int(s.pitch)
-        raw = ctypes.string_at(s.pixels, h * pitch)
-        for sub in range(128):
-            tx0 = (sub % 8) * 32
-            ty0 = (sub // 8) * 32
-            if tx0 + 32 > w or ty0 + 32 > h:
-                continue
-            max_ch = 0
-            min_a = 255
-            for y in range(ty0, ty0 + 32, 4):
-                ro = y * pitch
-                for x in range(tx0, tx0 + 32, 4):
-                    p = ro + x * 4
-                    b, g_v, r, a = raw[p], raw[p + 1], raw[p + 2], raw[p + 3]
-                    if a < min_a:
-                        min_a = a
-                    m = r if r > g_v else g_v
-                    if b > m:
-                        m = b
-                    if m > max_ch:
-                        max_ch = m
-            if min_a >= 250 and max_ch <= 16:
-                dark_ids.add(1536 + sub)
-    finally:
-        sdl2.SDL_FreeSurface(conv)
-    return dark_ids
-
-
 def _is_wall_face_tid(tid: int) -> bool:
-    """True if *tid* is an `A3` building wall or `A4` odd-row dungeon/interior wall face."""
+    """True if *tid* is an `A3` building wall or `A4` odd-row wall face."""
     if 4352 <= tid < 5888:
         return True
     if 5888 <= tid < 8192:
@@ -75,115 +38,183 @@ def _is_ceiling_tid(tid: int) -> bool:
     return False
 
 
-def bake_chunk_ao(
+def render_soft_shadows_and_ao(
     sdlr: Any,
+    l_tex: Any,
     md: Any,
-    flags_data: list[int],
-    a5_bmp: Any,
     cx0: int,
     cy0: int,
     cw_t: int,
     ch_t: int,
-    bake_blend: Any,
 ) -> None:
-    """Render soft ambient occlusion gradients onto the currently bound lower chunk target."""
+    """Render directionally +5px extended & Dual-Kawase-blurred shadows + wall-base AO onto *l_tex*."""
     mw, mh, mz = md.xsize, md.ysize, md.zsize
-    dark_a5 = _detect_dark_a5_tiles(a5_bmp)
-    sdl2.SDL_SetRenderDrawBlendMode(sdlr, bake_blend)
+    pad = 16  # 16px border padding around chunk so blur never clips at chunk seams
+    pw = cw_t * 32 + pad * 2
+    ph = ch_t * 32 + pad * 2
+    hw, hh = max(1, (pw + 1) // 2), max(1, (ph + 1) // 2)
 
-    def _cell_info(tx: int, ty: int) -> tuple[bool, bool, bool, int]:
-        """Return `(is_void, is_wall, is_ceiling, z2_tid)` for map cell `(tx, ty)`."""
-        if tx < 0 or tx >= mw or ty < 0 or ty >= mh:
-            return (False, False, False, 0)
+    mask_tex = sdl2.SDL_CreateTexture(
+        sdlr, sdl2.SDL_PIXELFORMAT_ARGB8888, sdl2.SDL_TEXTUREACCESS_TARGET, pw, ph
+    )
+    half_tex = sdl2.SDL_CreateTexture(
+        sdlr, sdl2.SDL_PIXELFORMAT_ARGB8888, sdl2.SDL_TEXTUREACCESS_TARGET, hw, hh
+    )
+    blur_tex = sdl2.SDL_CreateTexture(
+        sdlr, sdl2.SDL_PIXELFORMAT_ARGB8888, sdl2.SDL_TEXTUREACCESS_TARGET, pw, ph
+    )
+    if not (mask_tex and half_tex and blur_tex):
+        for t in (mask_tex, half_tex, blur_tex):
+            if t:
+                sdl2.SDL_DestroyTexture(t)
+        return
+
+    def _has_sh_sub(hx: int, hy: int) -> bool:
+        """True if half-tile `(hx, hy)` (`16x16` grid) has its Layer-3 shadow bit set."""
+        if mz < 4 or hx < 0 or hy < 0 or hx >= mw * 2 or hy >= mh * 2:
+            return False
+        tx, qx = hx >> 1, hx & 1
+        ty, qy = hy >> 1, hy & 1
+        bit = (1 if qx == 0 else 2) if qy == 0 else (4 if qx == 0 else 8)
+        return (md[tx, ty, 3] & bit) != 0
+
+    def _is_caster(tx: int, ty: int) -> bool:
+        if tx < 0 or ty < 0 or tx >= mw or ty >= mh:
+            return False
         t0 = md[tx, ty, 0]
         t1 = md[tx, ty, 1] if mz >= 2 else 0
-        t2 = md[tx, ty, 2] if mz >= 3 else 0
-        if (t0 == 0 and t1 == 0 and t2 == 0) or (t0 in dark_a5 and t1 == 0 and t2 == 0):
-            return (True, False, False, t2)
-        is_w = _is_wall_face_tid(t0) or _is_wall_face_tid(t1)
-        is_c = (not is_w) and (_is_ceiling_tid(t0) or _is_ceiling_tid(t1))
-        return (False, is_w, is_c, t2)
+        return (
+            _is_wall_face_tid(t0)
+            or _is_wall_face_tid(t1)
+            or _is_ceiling_tid(t0)
+            or _is_ceiling_tid(t1)
+        )
 
-    for ty in range(cy0, cy0 + ch_t):
-        dy = (ty - cy0) * 32
-        for tx in range(cx0, cx0 + cw_t):
-            is_void, is_wall, is_ceil, t2 = _cell_info(tx, ty)
-            if is_void or is_ceil:
-                continue
-            dx = (tx - cx0) * 32
+    try:
+        # --- Step 1: Build raw shadow + directional +5px extension + wall-base contact mask ---
+        sdl2.SDL_SetRenderTarget(sdlr, mask_tex)
+        sdl2.SDL_SetRenderDrawBlendMode(sdlr, sdl2.SDL_BLENDMODE_NONE)
+        sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 255)
+        sdl2.SDL_RenderClear(sdlr)
 
-            n_void, n_wall, n_ceil, _ = _cell_info(tx, ty - 1)
-            s_void, s_wall, s_ceil, _ = _cell_info(tx, ty + 1)
-            w_void, w_wall, w_ceil, _ = _cell_info(tx - 1, ty)
-            e_void, e_wall, e_ceil, _ = _cell_info(tx + 1, ty)
+        # Intensity 128 = 50% darkening (matching RGSS3 shadow alpha 128)
+        sh_val = 128
+        ext_px = 5
 
-            if is_wall:
-                # Subtle eave shadow at top of wall face right under ceiling lip
-                if n_ceil:
-                    for off_y, h_px, alpha in ((0, 2, 44), (2, 2, 22), (4, 2, 10)):
-                        sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, alpha)
-                        sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx, dy + off_y, 32, h_px))
-                continue
+        # Scan 1 tile beyond chunk bounds so shadows crossing chunk seams blur seamlessly
+        ty0 = max(0, cy0 - 1)
+        ty1 = min(mh, cy0 + ch_t + 1)
+        tx0 = max(0, cx0 - 1)
+        tx1 = min(mw, cx0 + cw_t + 1)
 
-            # --- Walkable / Floor Tile ---
-            # 1. Wall-base contact shadow from wall face (or ceiling) directly North
-            if n_wall or n_ceil:
-                bands = (
-                    ((0, 2, 56), (2, 3, 36), (5, 4, 18), (9, 4, 8))
-                    if n_wall
-                    else ((0, 2, 38), (2, 3, 20), (5, 3, 8))
-                )
-                for off_y, h_px, alpha in bands:
-                    sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, alpha)
-                    sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx, dy + off_y, 32, h_px))
+        # 1a. Subtle wall-base south contact strip (5px) where wall/ceiling meets floor below
+        sdl2.SDL_SetRenderDrawColor(sdlr, 68, 68, 68, 255)
+        for ty in range(ty0, ty1):
+            for tx in range(tx0, tx1):
+                if not _is_caster(tx, ty) and _is_caster(tx, ty - 1):
+                    px = pad + (tx - cx0) * 32
+                    py = pad + (ty - cy0) * 32
+                    sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(px, py, 32, ext_px))
 
-            # 2. Subtle side contact shadow next to walls/ceilings (West, East, South)
-            if w_wall or w_ceil:
-                for off_x, w_px, alpha in ((0, 2, 36), (2, 2, 18), (4, 2, 8)):
-                    sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, alpha)
-                    sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx + off_x, dy, w_px, 32))
-            if e_wall or e_ceil:
-                for off_x, w_px, alpha in ((30, 2, 36), (28, 2, 18), (26, 2, 8)):
-                    sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, alpha)
-                    sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx + off_x, dy, w_px, 32))
-            if s_ceil:
-                for off_y, h_px, alpha in ((30, 2, 34), (28, 2, 16), (26, 2, 7)):
-                    sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, alpha)
-                    sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx, dy + off_y, 32, h_px))
-
-            # 3. Abyss / Void drop-off lip (softens sharp Shift-painted pit edges when t2 == 0)
-            if t2 == 0:
-                lip_bands = ((0, 2, 130), (2, 3, 78), (5, 3, 38), (8, 3, 15))
-                if n_void:
-                    for off, sz, alpha in lip_bands:
-                        sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, alpha)
-                        sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx, dy + off, 32, sz))
-                if s_void:
-                    for off, sz, alpha in lip_bands:
-                        sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, alpha)
+        # 1b. Layer-3 shadow sub-quads + directional +5px outward extension on open cast edges
+        if mz >= 4:
+            sdl2.SDL_SetRenderDrawColor(sdlr, sh_val, sh_val, sh_val, 255)
+            for hy in range(ty0 * 2, ty1 * 2):
+                py = pad + (hy - cy0 * 2) * 16
+                for hx in range(tx0 * 2, tx1 * 2):
+                    if not _has_sh_sub(hx, hy):
+                        continue
+                    px = pad + (hx - cx0 * 2) * 16
+                    # Core 16x16 shadow quad
+                    sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(px, py, 16, 16))
+                    open_e = not _has_sh_sub(hx + 1, hy)
+                    open_s = not _has_sh_sub(hx, hy + 1)
+                    # Extend +5px East if East neighbor is unshadowed (and not a wall caster)
+                    if open_e and not _is_caster((hx + 1) >> 1, hy >> 1):
                         sdl2.SDL_RenderFillRect(
-                            sdlr, sdl2.SDL_Rect(dx, dy + 32 - off - sz, 32, sz)
+                            sdlr, sdl2.SDL_Rect(px + 16, py, ext_px, 16)
                         )
-                if w_void:
-                    for off, sz, alpha in lip_bands:
-                        sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, alpha)
-                        sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx + off, dy, sz, 32))
-                if e_void:
-                    for off, sz, alpha in lip_bands:
-                        sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, alpha)
+                    # Extend +5px South if South neighbor is unshadowed (and not a wall caster)
+                    if open_s and not _is_caster(hx >> 1, (hy + 1) >> 1):
                         sdl2.SDL_RenderFillRect(
-                            sdlr, sdl2.SDL_Rect(dx + 32 - off - sz, dy, sz, 32)
+                            sdlr, sdl2.SDL_Rect(px, py + 16, 16, ext_px)
                         )
-                # Outer convex corner chamfer into void
-                if n_void and w_void:
-                    sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 140)
-                    sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx, dy, 5, 5))
-                if n_void and e_void:
-                    sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 140)
-                    sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx + 27, dy, 5, 5))
-                if s_void and w_void:
-                    sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 140)
-                    sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx, dy + 27, 5, 5))
-                if s_void and e_void:
-                    sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 140)
-                    sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx + 27, dy + 27, 5, 5))
+                    if (
+                        open_e
+                        and open_s
+                        and not _is_caster((hx + 1) >> 1, (hy + 1) >> 1)
+                    ):
+                        sdl2.SDL_RenderFillRect(
+                            sdlr, sdl2.SDL_Rect(px + 16, py + 16, ext_px, ext_px)
+                        )
+
+        # --- Step 2: Dual Kawase Downsample + Upsample (~5px smooth penumbra) ---
+        sdl2.SDL_SetTextureScaleMode(mask_tex, sdl2.SDL_ScaleModeLinear)
+        sdl2.SDL_SetTextureBlendMode(mask_tex, sdl2.SDL_BLENDMODE_ADD)
+        sdl2.SDL_SetRenderTarget(sdlr, half_tex)
+        sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 255)
+        sdl2.SDL_RenderClear(sdlr)
+        fw, fh = float(hw), float(hh)
+        sdl2.SDL_SetTextureColorMod(mask_tex, 128, 128, 128)
+        sdl2.SDL_RenderCopyF(sdlr, mask_tex, None, sdl2.SDL_FRect(0.0, 0.0, fw, fh))
+        sdl2.SDL_SetTextureColorMod(mask_tex, 32, 32, 32)
+        for ox, oy in ((-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)):
+            sdl2.SDL_RenderCopyF(sdlr, mask_tex, None, sdl2.SDL_FRect(ox, oy, fw, fh))
+
+        sdl2.SDL_SetTextureScaleMode(half_tex, sdl2.SDL_ScaleModeLinear)
+        sdl2.SDL_SetTextureBlendMode(half_tex, sdl2.SDL_BLENDMODE_ADD)
+        sdl2.SDL_SetRenderTarget(sdlr, blur_tex)
+        sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 255)
+        sdl2.SDL_RenderClear(sdlr)
+        fw2, fh2 = float(pw), float(ph)
+        sdl2.SDL_SetTextureColorMod(half_tex, 21, 21, 21)
+        for ox, oy in ((-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)):
+            sdl2.SDL_RenderCopyF(sdlr, half_tex, None, sdl2.SDL_FRect(ox, oy, fw2, fh2))
+        sdl2.SDL_SetTextureColorMod(half_tex, 43, 43, 43)
+        for ox, oy in ((-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)):
+            sdl2.SDL_RenderCopyF(sdlr, half_tex, None, sdl2.SDL_FRect(ox, oy, fw2, fh2))
+
+        # --- Step 3: Keep wall-contact edge crisp & prevent backward bleed onto unshadowed walls ---
+        sdl2.SDL_SetRenderDrawBlendMode(sdlr, sdl2.SDL_BLENDMODE_NONE)
+        if mz >= 4:
+            # Reinforce the flush 4px strip where a shadow touches its West/North caster
+            sdl2.SDL_SetRenderDrawColor(sdlr, sh_val, sh_val, sh_val, 255)
+            for hy in range(ty0 * 2, ty1 * 2):
+                py = pad + (hy - cy0 * 2) * 16
+                for hx in range(tx0 * 2, tx1 * 2):
+                    if not _has_sh_sub(hx, hy):
+                        continue
+                    px = pad + (hx - cx0 * 2) * 16
+                    if not _has_sh_sub(hx - 1, hy):
+                        sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(px, py, 6, 16))
+                    if not _has_sh_sub(hx, hy - 1):
+                        sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(px, py, 16, 6))
+
+        # Clear blur bleed on unshadowed wall/ceiling caster tiles
+        sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 255)
+        for ty in range(ty0, ty1):
+            for tx in range(tx0, tx1):
+                sh_cell = (md[tx, ty, 3] & 0x0F) if mz >= 4 else 0
+                if sh_cell == 0 and _is_caster(tx, ty):
+                    px = pad + (tx - cx0) * 32
+                    py = pad + (ty - cy0) * 32
+                    sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(px, py, 32, 32))
+
+        # --- Step 4: Multiply `(1 - blur_tex)` onto premultiplied lower chunk `l_tex` ---
+        atten_blend = sdl2.SDL_ComposeCustomBlendMode(
+            sdl2.SDL_BLENDFACTOR_ZERO,
+            sdl2.SDL_BLENDFACTOR_ONE_MINUS_SRC_COLOR,
+            sdl2.SDL_BLENDOPERATION_ADD,
+            sdl2.SDL_BLENDFACTOR_ZERO,
+            sdl2.SDL_BLENDFACTOR_ONE,
+            sdl2.SDL_BLENDOPERATION_ADD,
+        )
+        sdl2.SDL_SetRenderTarget(sdlr, l_tex)
+        sdl2.SDL_SetTextureBlendMode(blur_tex, atten_blend)
+        sdl2.SDL_SetTextureColorMod(blur_tex, 255, 255, 255)
+        src_crop = sdl2.SDL_Rect(pad, pad, cw_t * 32, ch_t * 32)
+        dst_full = sdl2.SDL_Rect(0, 0, cw_t * 32, ch_t * 32)
+        sdl2.SDL_RenderCopy(sdlr, blur_tex, src_crop, dst_full)
+    finally:
+        for t in (mask_tex, half_tex, blur_tex):
+            sdl2.SDL_DestroyTexture(t)

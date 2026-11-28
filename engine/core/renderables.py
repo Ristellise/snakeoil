@@ -1491,8 +1491,16 @@ class Tilemap(Renderable):
                                         continue
                                     _draw_single_tile(tid, (tx - cx0) * 32, dy, af, ty, tx, z_l)
 
-                        # Pass 2: Layer-3 shadows (4-bit half-tile bitmask at 50% black)
-                        if mz >= 4:
+                        # Pass 2: Layer-3 shadows (soft +5px directional Dual-Kawase penumbra under --mods ao, else vanilla 16x16)
+                        from engine import mods
+
+                        if mods.enabled("ao"):
+                            from engine.mods.ao import render_soft_shadows_and_ao
+
+                            render_soft_shadows_and_ao(
+                                sdlr, l_tex, md, cx0, cy0, cw_t, ch_t
+                            )
+                        elif mz >= 4:
                             sdl2.SDL_SetRenderDrawBlendMode(sdlr, bake_blend)
                             sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 128)
                             for ty in range(cy0, cy0 + ch_t):
@@ -1509,17 +1517,6 @@ class Tilemap(Renderable):
                                             sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx, dy + 16, 16, 16))
                                         if sh_bits & 8:
                                             sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx + 16, dy + 16, 16, 16))
-
-                        # Pass 2b (--mods ao): soft wall/ceiling AO & abyss drop-off lips
-                        from engine import mods
-
-                        if mods.enabled("ao"):
-                            from engine.mods.ao import bake_chunk_ao
-
-                            a5_bmp = self._bitmaps[4] if len(self._bitmaps) > 4 else None
-                            bake_chunk_ao(
-                                sdlr, md, flags_data, a5_bmp, cx0, cy0, cw_t, ch_t, bake_blend
-                            )
 
                         # Pass 3: z=2 upper B..E non-star tiles
                         if mz >= 3:
