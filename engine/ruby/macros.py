@@ -94,7 +94,11 @@ def _make_accessor(name: str) -> Any:
         return _make_callable(self.__dict__.get(key))
 
     def setter(self: Any, value: Any) -> None:
-        self.__dict__[key] = value
+        custom_setter = getattr(type(self), "set_" + name, None)
+        if custom_setter is not None and not getattr(custom_setter, "_is_attr_setter", False):
+            custom_setter(self, value)
+        else:
+            self.__dict__[key] = value
 
     return property(getter, setter)
 

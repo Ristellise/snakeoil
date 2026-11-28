@@ -566,10 +566,17 @@ class RubyObject(metaclass=RubyClassMeta):
             # the property descriptor directly.
             cls = type(self)
             for klass in cls.__mro__:
+                setter = "set_" + name
+                if setter in klass.__dict__ and not getattr(
+                    klass.__dict__[setter], "_is_attr_setter", False
+                ):
+                    method = getattr(self, setter)
+                    if callable(method):
+                        method(value)
+                        return
                 if name in klass.__dict__ and isinstance(klass.__dict__[name], property):
                     object.__setattr__(self, name, value)
                     return
-                setter = "set_" + name
                 if setter in klass.__dict__:
                     method = getattr(self, setter)
                     if callable(method):

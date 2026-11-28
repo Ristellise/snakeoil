@@ -695,6 +695,33 @@ class RpgPhase2AndFileIO(unittest.TestCase):
             self.assertEqual(ns["dyn_res"], 123)
             self.assertEqual(list(ns["loaded"]), [10, 20, 30])
 
+    def test_attr_reader_with_custom_setter(self) -> None:
+        out = transpile(
+            "class WinSel\n"
+            "  attr_reader :index\n"
+            "  attr_reader :cursor_updated\n"
+            "  def initialize\n"
+            "    @index = -1\n"
+            "    @cursor_updated = 0\n"
+            "  end\n"
+            "  def index=(index)\n"
+            "    @index = index\n"
+            "    @cursor_updated += 1\n"
+            "  end\n"
+            "  def select(i)\n"
+            "    self.index = i\n"
+            "  end\n"
+            "end\n"
+            "ws = WinSel.new\n"
+            "ws.select(2)\n"
+            "idx_val = ws.index\n"
+            "upd_cnt = ws.cursor_updated\n"
+        )
+        ns = exec_namespace()
+        exec(out, ns)
+        self.assertEqual(ns["idx_val"], 2)
+        self.assertEqual(ns["upd_cnt"], 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
