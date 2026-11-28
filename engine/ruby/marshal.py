@@ -48,18 +48,22 @@ class _ObjMarker:
         self.state = state
 
 
-def _pickle_native(obj: Any) -> bool:
-    """True if *obj*'s class is importable by qualified name (pickle-safe).
+class _ClassMarker:
+    """Placeholder for an exec-defined class object stored as a value."""
 
-    Exec-defined classes (``Game_*``) have ``__module__ == 'builtins'`` and
-    are not findable in any module, so they are NOT pickle-native and must be
-    normalized to a marker. Importable classes (``Array``, ``Hash``,
-    ``RubyString``, ``Table``, ``Color``, …) are pickle-native.
-    """
-    cls = type(obj)
+    __slots__ = ("cls",)
+
+    def __init__(self, cls: str) -> None:
+        self.cls = cls
+
+
+def _is_importable_class(cls: type) -> bool:
     mod_name = getattr(cls, "__module__", None)
-    if not mod_name or mod_name == "builtins":
-        return False
+    if not mod_name or mod_name in ("builtins", "engine.builtin"):
+        # Note: engine.builtin has both static classes (Table, Color) and
+        # dynamically injected game classes; check sys.modules attribute identity.
+        if mod_name != "engine.builtin":
+            return False
     mod = sys.modules.get(mod_name)
     if mod is None:
         try:
@@ -71,7 +75,14 @@ def _pickle_native(obj: Any) -> bool:
         ref = getattr(ref, part, None)
         if ref is None:
             return False
-    return ref is cls
+    return ref is cls and mod_name != "engine.builtin" or (
+        ref is cls and cls.__name__ in ("RubyObject", "Color", "Tone", "Rect", "Table")
+    )
+
+
+def _pickle_native(obj: Any) -> bool:
+    """True if *obj*'s class is importable by qualified name (pickle-safe)."""
+    return _is_importable_class(type(obj))
 
 
 def _normalize(obj: Any, memo: dict[int, Any]) -> Any:
@@ -86,12 +97,34 @@ def _normalize(obj: Any, memo: dict[int, Any]) -> Any:
     if oid in memo:
         return memo[oid]
     # Unpicklable runtime handles (Fiber threads, lambdas/Procs, SDL surfaces/sprites) -> None
-    from .rb_fiber import Fiber
-    from .metaprogramming import _RubyMethod
+    import ctypes
     import types
+    from ..core.renderables import Bitmap, Plane, Sprite, Tilemap, Viewport, Window
+    from .metaprogramming import _RubyMethod
+    from .rb_fiber import Fiber
 
-    if isinstance(obj, (Fiber, _RubyMethod, types.FunctionType, types.MethodType)):
+    if isinstance(
+        obj,
+        (
+            Fiber,
+            _RubyMethod,
+            types.FunctionType,
+            types.MethodType,
+            Bitmap,
+            Sprite,
+            Window,
+            Viewport,
+            Tilemap,
+            Plane,
+            ctypes._SimpleCData,
+            ctypes._Pointer,
+        ),
+    ):
         return None
+    if isinstance(obj, type):
+        if _is_importable_class(obj):
+            return obj
+        return _ClassMarker(obj.__qualname__)
     if type(obj).__module__.startswith("engine.core"):
         return None
     # Engine object: has __dict__, not a basic builtin, not pickle-native.
@@ -119,7 +152,9 @@ def _normalize(obj: Any, memo: dict[int, Any]) -> Any:
         for k, v in obj.items():
             new[_normalize(k, memo)] = _normalize(v, memo)
         return new
-    # Primitives, RubyString, Symbol, importable engine types, tuples → as-is.
+    if isinstance(obj, tuple):
+        return tuple(_normalize(x, memo) for x in obj)
+    # Primitives, RubyString, Symbol, importable engine types → as-is.
     return obj
 
 
@@ -159,6 +194,8 @@ def _denormalize(
     Walks into lists/dicts to replace markers nested inside Array/Hash.
     Cycles are handled via *memo* (``id`` → rebuilt instance).
     """
+    if isinstance(obj, _ClassMarker):
+        return _lookup_class(obj.cls, namespace)
     if isinstance(obj, _ObjMarker):
         oid = id(obj)
         if oid in memo:

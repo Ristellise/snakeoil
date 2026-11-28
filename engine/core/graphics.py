@@ -252,8 +252,10 @@ class Graphics(metaclass=_GraphicsMeta):
             Graphics._exit_after_present = False
             raise SystemExit(0)
 
-        # --- Frame rate control ---
-        if not turbo:
+        # --- Frame rate control (skip wall-clock sleep during deterministic TAS replay) ---
+        from engine.core import input as _inp
+
+        if not turbo and _inp._tas_player is None:
             target_delay = 1.0 / max(1, Graphics._props.get("frame_rate", 60))
             now = time.time()
             elapsed = now - Graphics._last_time

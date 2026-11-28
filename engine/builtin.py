@@ -224,22 +224,33 @@ class Table:
         self.data = [0] * (xsize * ysize * zsize)
         self._version = 0
 
-    def _flat_index(self, args: tuple) -> int:
-        """Compute the flat array index for a (x, y, z) tuple."""
-        x = args[0]
-        y = args[1] if len(args) > 1 else 0
-        z = args[2] if len(args) > 2 else 0
+    def _checked_index(self, key: Any) -> int | None:
+        """Return flat index for ``x`` or ``(x[, y[, z]])``, or ``None`` if out of bounds."""
+        if isinstance(key, tuple):
+            x = int(key[0])
+            y = int(key[1]) if len(key) > 1 else 0
+            z = int(key[2]) if len(key) > 2 else 0
+        else:
+            x, y, z = int(key), 0, 0
+        if (
+            x < 0
+            or x >= self.xsize
+            or y < 0
+            or y >= self.ysize
+            or z < 0
+            or z >= self.zsize
+        ):
+            return None
         return x + y * self.xsize + z * self.xsize * self.ysize
 
     @overload
-    def __getitem__(self, key: int) -> int: ...
+    def __getitem__(self, key: int) -> int | None: ...
     @overload
-    def __getitem__(self, key: tuple[int, ...]) -> int: ...
+    def __getitem__(self, key: tuple[int, ...]) -> int | None: ...
     def __getitem__(self, key):
-        """Get element by flat index or (x, y, z) tuple."""
-        if isinstance(key, tuple):
-            return self.data[self._flat_index(key)]
-        return self.data[key]
+        """Get element by ``x`` or ``(x, y[, z])``; returns ``None`` out of bounds (RGSS3)."""
+        idx = self._checked_index(key)
+        return None if idx is None else self.data[idx]
 
     def __call__(self, *a: Any, **k: Any) -> "Table":
         """Return self — makes ``Table`` callable so ``_make_callable`` passes
@@ -251,11 +262,12 @@ class Table:
     @overload
     def __setitem__(self, key: tuple[int, ...], value: int) -> None: ...
     def __setitem__(self, key, value):
-        """Set element by flat index or (x, y, z) tuple."""
-        if isinstance(key, tuple):
-            self.data[self._flat_index(key)] = value
-        else:
-            self.data[key] = value
+        """Set 16-bit signed element by ``x`` or ``(x, y[, z])``; out-of-bounds is a no-op."""
+        idx = self._checked_index(key)
+        if idx is None:
+            return
+        v = int(value) & 0xFFFF
+        self.data[idx] = v - 0x10000 if v >= 0x8000 else v
         self._version = getattr(self, "_version", 0) + 1
 
     def resize(self, x: int, y: int = 1, z: int = 1) -> None:

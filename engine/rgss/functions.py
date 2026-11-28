@@ -507,6 +507,7 @@ def msgbox_p(*args: Any) -> None:
 
 def save_crash_state(path: str = "crash_state.bin") -> str | None:
     """Serialize live ``$game_*`` objects via ``Marshal.dump`` for crash inspection/reload."""
+    import io
     from engine.ruby import Marshal, g
     from engine.ruby.hash import Hash
 
@@ -526,13 +527,24 @@ def save_crash_state(path: str = "crash_state.bin") -> str | None:
         "savec",
     ):
         val = getattr(g, key, None)
-        if val is not None:
+        if val is None:
+            continue
+        try:
+            probe = io.BytesIO()
+            Marshal.dump(val, probe)
             state[key] = val
+        except Exception:
+            continue
     if not state:
         return None
     try:
+        buf = io.BytesIO()
+        Marshal.dump(state, buf)
+        data = buf.getvalue()
+        if not data:
+            return None
         with open(path, "wb") as f:
-            Marshal.dump(state, f)
+            f.write(data)
         return path
     except Exception:
         return None

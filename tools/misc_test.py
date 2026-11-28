@@ -775,6 +775,21 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         self.assertEqual(str(ns["sq"]), "\\T[%4$3d'%3$02d]")
         self.assertEqual(str(ns["pos_fmt"]), "  1'05")
 
+    def test_table_out_of_bounds_returns_nil(self) -> None:
+        from engine.builtin import Table
+
+        t = Table(2, 8)
+        t[0, 0] = 42
+        t[1, 7] = -1
+        t[5, 0] = 999  # out-of-bounds write is a no-op
+        self.assertEqual(t[0, 0], 42)
+        self.assertEqual(t[1, 7], -1)
+        self.assertIsNone(t[2, 0])  # previously wrapped into (0, 1)!
+        self.assertIsNone(t[3, 5])  # exact Sprite_Base#animation_set_sprites crash
+        self.assertIsNone(t[-1, 0])
+        self.assertIsNone(t[0, -1])
+        self.assertIsNone(t[0, 8])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
