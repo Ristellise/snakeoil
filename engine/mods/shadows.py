@@ -49,9 +49,9 @@ def _get_shadow_texture(sdlr: Any) -> Any:
                 dx = (x - cx) / cx
                 r2 = dx * dx + dy * dy
                 if r2 < 1.0:
-                    # Smooth quadratic falloff, max alpha 115 at center
-                    falloff = (1.0 - r2)
-                    a = int(115 * falloff * falloff)
+                    # MV-style fuller oval shadow body with soft outer feather
+                    falloff = (1.0 - r2) ** 1.15
+                    a = int(155 * falloff)
                     buf[ro + x * 4 + 3] = a
         ctypes.memmove(s.pixels, bytes(buf), len(buf))
         tex = sdl2.SDL_CreateTextureFromSurface(sdlr, surf)
@@ -98,10 +98,10 @@ def maybe_render_foot_shadow(
         if not tex:
             return
         scale = max(0.5, 1.0 - jump_h / 64.0)
-        sw = max(12, int(dst_w * 0.72 * scale))
-        sh = max(6, int(sw * 0.42))
+        sw = max(16, int(dst_w * 0.94 * scale))
+        sh = max(8, int(sw * 0.45))
         sx = dst_x + (dst_w - sw) // 2
-        sy = dst_y + dst_h + jump_h - sh // 2 - 2
+        sy = dst_y + dst_h + jump_h - sh // 2 + 2
         sdl2.SDL_SetTextureAlphaMod(tex, int(opacity * scale))
         sdl2.SDL_RenderCopy(sdlr, tex, None, sdl2.SDL_Rect(sx, sy, sw, sh))
         return
@@ -112,9 +112,9 @@ def maybe_render_foot_shadow(
         tex = _get_shadow_texture(sdlr)
         if not tex:
             return
-        sw = max(20, int(dst_w * 0.68))
-        sh = max(8, int(sw * 0.30))
+        sw = max(24, int(dst_w * 0.85))
+        sh = max(10, int(sw * 0.34))
         sx = dst_x + (dst_w - sw) // 2
-        sy = dst_y + dst_h - sh // 2 - 2
+        sy = dst_y + dst_h - sh // 2 + 2
         sdl2.SDL_SetTextureAlphaMod(tex, opacity)
         sdl2.SDL_RenderCopy(sdlr, tex, None, sdl2.SDL_Rect(sx, sy, sw, sh))

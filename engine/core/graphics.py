@@ -153,13 +153,14 @@ class Graphics(metaclass=_GraphicsMeta):
 
         from .renderables import Viewport
 
-        def _sort_key(e: Any) -> tuple[int, int]:
+        def _sort_key(e: Any) -> tuple[int, int, int]:
             if isinstance(e, Viewport):
-                return (int(e._z), 10**8)
+                return (int(e._z), 10**8, 0)
             vp = getattr(e, "_viewport", None)
+            ey = int(getattr(e, "_y", 0) or 0)
             if vp is not None:
-                return (int(vp._z), int(e._z))
-            return (int(e._z), 10**8 + 1)
+                return (int(vp._z), int(e._z), ey)
+            return (int(e._z), 10**8 + 1, ey)
 
         active_elements = [e for e in _state._elements if not e.disposed()]
         active_elements.sort(key=_sort_key)
@@ -436,13 +437,14 @@ class Graphics(metaclass=_GraphicsMeta):
             )
             from .renderables import Viewport
 
-            def _sort_key(e: Any) -> tuple[int, int]:
+            def _sort_key(e: Any) -> tuple[int, int, int]:
                 if isinstance(e, Viewport):
-                    return (int(getattr(e, "_z", 0)), 10**8)
+                    return (int(getattr(e, "_z", 0)), 10**8, 0)
                 vp = getattr(e, "_viewport", None)
+                ey = int(getattr(e, "_y", 0) or 0)
                 if vp is not None:
-                    return (int(getattr(vp, "_z", 0)), int(getattr(e, "_z", 0)))
-                return (int(getattr(e, "_z", 0)), 10**8 + 1)
+                    return (int(getattr(vp, "_z", 0)), int(getattr(e, "_z", 0)), ey)
+                return (int(getattr(e, "_z", 0)), 10**8 + 1, ey)
 
             active_elements = [
                 e for e in _state._elements if not getattr(e, "_disposed", False)
@@ -536,13 +538,14 @@ class Graphics(metaclass=_GraphicsMeta):
             sdl2.SDL_RenderClear(sdlr)
             sdl2.SDL_SetRenderDrawBlendMode(sdlr, sdl2.SDL_BLENDMODE_BLEND)
 
-            def _sort_key(e: Any) -> tuple[int, int]:
+            def _sort_key(e: Any) -> tuple[int, int, int]:
                 if isinstance(e, Viewport):
-                    return (int(e._z), 10**8)
+                    return (int(e._z), 10**8, 0)
                 vp = getattr(e, "_viewport", None)
+                ey = int(getattr(e, "_y", 0) or 0)
                 if vp is not None:
-                    return (int(vp._z), int(e._z))
-                return (int(e._z), 10**8 + 1)
+                    return (int(vp._z), int(e._z), ey)
+                return (int(e._z), 10**8 + 1, ey)
 
             active_elements = [e for e in _state._elements if not e.disposed()]
             active_elements.sort(key=_sort_key)
