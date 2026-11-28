@@ -250,9 +250,45 @@ def extend(*module_fns: Any) -> None:
         pass
 
 
+class _ModuleFunctionApplier:
+    """Descriptor installed by 0-arg ``module_function``; wraps subsequent methods in ``_classmethod``."""
+
+    def __init__(self, before_keys: set[str]) -> None:
+        self._before = before_keys
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        import types
+        from .metaprogramming import _classmethod
+
+        for k, v in list(vars(owner).items()):
+            if k in self._before or k.startswith("__"):
+                continue
+            if isinstance(v, types.FunctionType):
+                setattr(owner, k, _classmethod(v, prior=v))
+        try:
+            delattr(owner, name)
+        except AttributeError:
+            pass
+
+
 def module_function(*args: Any) -> None:
-    """Ruby ``module_function`` — makes methods available as module methods. No-op."""
-    pass
+    """Ruby ``module_function`` — makes methods available as module (class) methods."""
+    try:
+        from .metaprogramming import _classmethod
+
+        cls_dict = sys._getframe(1).f_locals
+        if not args:
+            before = set(cls_dict.keys())
+            key = f"_modfn_applier_{id(before)}"
+            before.add(key)
+            cls_dict[key] = _ModuleFunctionApplier(before)
+            return
+        for name in _attr_names(args):
+            fn = cls_dict.get(name)
+            if callable(fn) and not isinstance(fn, _classmethod):
+                cls_dict[name] = _classmethod(fn, prior=fn)
+    except Exception:
+        pass
 
 
 def alias_method(new_name: str, old_name: str) -> None:

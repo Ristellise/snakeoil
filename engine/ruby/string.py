@@ -909,6 +909,14 @@ class RubyString(UserString):
         """Ruby ``sum`` — sum of byte values (UTF-8 encoded)."""
         return sum(self.data.encode("utf-8"))
 
+    def encode(self, *args: Any) -> "RubyString":
+        """Ruby ``String#encode`` — return a ``RubyString`` copy."""
+        return RubyString(self.data)
+
+    def force_encoding(self, _enc: Any) -> "RubyString":
+        """Ruby ``String#force_encoding`` — return self."""
+        return self
+
     @staticmethod
     def _cs(s: Any) -> str:
         """Coerce a char-set argument to a plain str."""

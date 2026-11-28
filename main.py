@@ -258,7 +258,7 @@ def _extract_scripts_from_bytes(raw_bytes: bytes, output_dir: str) -> int:
     import rubymarshal.reader
 
     os.makedirs(output_dir, exist_ok=True)
-    orig_enc = rubymarshal.reader.Reader._get_encoding
+    orig_enc = rubymarshal.reader.Reader.__dict__["_get_encoding"]
     rubymarshal.reader.Reader._get_encoding = staticmethod(lambda _attrs: "latin1")
     try:
         scripts_data = rubymarshal.reader.load(io.BytesIO(raw_bytes))

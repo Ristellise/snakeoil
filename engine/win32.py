@@ -20,7 +20,17 @@ class Win32API:
         self.func = func
 
     def call(self, *args: Any) -> int:
-        # Mock the call. We lie and return 0.
+        # Provide a valid 1920x1080 desktop work area for SystemParametersInfo(SPI_GETWORKAREA)
+        # so fullscreen scripts (e.g. Cacao WND_SIZE v1.0) that don't nil-check GetDesktopRect
+        # receive a valid Rect(0, 0, 1920, 1080).
+        if self.func == "SystemParametersInfo" and len(args) >= 3:
+            import struct
+            from collections import UserString
+
+            buf = args[2]
+            if isinstance(buf, UserString):
+                buf.data = struct.pack("<4i", 0, 0, 1920, 1080).decode("latin-1")
+                return 1
         return 0
 
     def Call(self, *args: Any) -> int:

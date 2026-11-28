@@ -156,6 +156,10 @@ class _SimpleStatements:
         """Consumed by the corresponding ``heredoc_beginning``; skip as a statement."""
         return None
 
+    def visit_undef(self, node: Node) -> ast.stmt:
+        """Ruby ``undef method_name`` — no-op statement."""
+        return ast.Pass()
+
     def visit_scope_resolution(self, node: Node) -> ast.Expr:
         """``A::B`` as a statement — wrap the resolved expression in ast.Expr."""
         return ast.Expr(value=self.resolve_expression(node))

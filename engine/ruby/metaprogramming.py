@@ -480,6 +480,47 @@ class RubyClassMeta(type):
     def __gt__(self, other: type) -> bool:
         return self is not other and issubclass(other, self)
 
+    def instance_variable_get(cls, name: str) -> Any:
+        attr = str(name).lstrip("@")
+        return getattr(cls, f"_{attr}", None)
+
+    def instance_variable_set(cls, name: str, value: Any) -> Any:
+        attr = str(name).lstrip("@")
+        setattr(cls, f"_{attr}", value)
+        return value
+
+    def instance_variables(cls) -> Any:
+        from .array import Array
+        from .string import RubyString
+
+        return Array([
+            RubyString(f"@{k[1:]}")
+            for k in cls.__dict__
+            if k.startswith("_") and not k.startswith("__")
+        ])
+
+    def send(cls, name: str, *args: Any, **kwargs: Any) -> Any:
+        from engine.transpiler.util import sanitize_name
+
+        return getattr(cls, sanitize_name(str(name)))(*args, **kwargs)
+
+    def __send__(cls, name: str, *args: Any, **kwargs: Any) -> Any:
+        return cls.send(name, *args, **kwargs)
+
+    def respond_to(cls, name: str, *args: Any) -> bool:
+        from engine.transpiler.util import sanitize_name
+
+        return hasattr(cls, sanitize_name(str(name)))
+
+    def nil(cls) -> bool:
+        return False
+
+    def is_a(cls, other: type) -> bool:
+        return isinstance(cls, other)
+
+    def kind_of(cls, other: type) -> bool:
+        return isinstance(cls, other)
+
     def __getattr__(cls, name: str) -> Any:
         """Remap ``foo_is``/``foo_bang`` → ``foo`` at class level."""
         if name.startswith("cls_"):
@@ -567,26 +608,30 @@ class RubyObject(metaclass=RubyClassMeta):
         """
         return self
 
-    def method(self, name: str) -> Any:
-        """Ruby ``Object#method`` — returns a callable bound method by name.
+    def _dual_method(fn: Any) -> Any:
+        """Make a RubyObject method callable on both instances and classes/modules."""
+        return _classmethod(fn, prior=fn)
 
-        Returns a :class:`_RubyMethod` wrapper so Ruby's ``.call`` / ``.()``
-        / ``===`` idioms work on the result.
-        """
+    @_dual_method
+    def method(self, name: str) -> Any:
+        """Ruby ``Object#method`` — returns a callable bound method by name."""
         from engine.transpiler.util import sanitize_name
 
         return _RubyMethod(getattr(self, sanitize_name(str(name))))
 
+    @_dual_method
     def send(self, name: str, *args: Any, **kwargs: Any) -> Any:
         """Ruby ``Object#send`` — calls the method by name with args."""
         from engine.transpiler.util import sanitize_name
 
         return getattr(self, sanitize_name(str(name)))(*args, **kwargs)
 
+    @_dual_method
     def __send__(self, name: str, *args: Any, **kwargs: Any) -> Any:
         """Ruby ``Object#__send__`` — alias for ``send``."""
         return self.send(name, *args, **kwargs)
 
+    @_dual_method
     def respond_to(self, name: str, *args: Any) -> bool:
         """Ruby ``Object#respond_to?`` — checks if the object has a method."""
         from engine.transpiler.util import sanitize_name
@@ -597,18 +642,22 @@ class RubyObject(metaclass=RubyClassMeta):
         """Ruby ``Object#class`` — returns the class."""
         return type(self)
 
+    @_dual_method
     def is_a(self, cls: type) -> bool:
         """Ruby ``Object#is_a?`` — isinstance check."""
         return isinstance(self, cls)
 
+    @_dual_method
     def kind_of(self, cls: type) -> bool:
         """Ruby ``Object#kind_of?`` — alias for ``is_a?``."""
         return isinstance(self, cls)
 
+    @_dual_method
     def instance_of(self, cls: type) -> bool:
         """Ruby ``Object#instance_of?`` — exact type check."""
         return type(self) is cls
 
+    @_dual_method
     def nil(self) -> bool:
         """Ruby ``Object#nil?`` — always false for non-nil objects."""
         return False
@@ -631,29 +680,35 @@ class RubyObject(metaclass=RubyClassMeta):
         """Ruby ``Object#clone`` — shallow copy (same as dup here)."""
         return self.dup()
 
+    @_dual_method
     def freeze(self) -> "RubyObject":
         """Ruby ``Object#freeze`` — no-op (Python has no freeze)."""
         return self
 
+    @_dual_method
     def frozen(self) -> bool:
         """Ruby ``Object#frozen?`` — always false (no freeze support)."""
         return False
 
+    @_dual_method
     def equal(self, other: Any) -> bool:
         """Ruby ``Object#equal?`` — identity check."""
         return self is other
 
+    @_dual_method
     def instance_variable_get(self, name: str) -> Any:
         """Ruby ``Object#instance_variable_get`` — get ``@var`` by name."""
         attr = str(name).lstrip("@")
         return getattr(self, f"_{attr}", None)
 
+    @_dual_method
     def instance_variable_set(self, name: str, value: Any) -> Any:
         """Ruby ``Object#instance_variable_set`` — set ``@var`` by name."""
         attr = str(name).lstrip("@")
         setattr(self, f"_{attr}", value)
         return value
 
+    @_dual_method
     def instance_variables(self) -> list:
         """Ruby ``Object#instance_variables`` — list of ``@var`` names."""
         from .array import Array

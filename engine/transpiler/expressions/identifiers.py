@@ -168,7 +168,20 @@ class _IdentifierExpressions:
         if (
             node.type == "identifier"
             and not is_lhs
-            and raw_name in ("rand", "srand", "exit", "abort", "caller", "gets", "rgss_stop")
+            and raw_name
+            in (
+                "rand",
+                "srand",
+                "exit",
+                "abort",
+                "caller",
+                "gets",
+                "rgss_stop",
+                "module_function",
+                "private",
+                "protected",
+                "public",
+            )
             and not (
                 self._local_scope
                 and any(name in scope for scope in self._local_scope)

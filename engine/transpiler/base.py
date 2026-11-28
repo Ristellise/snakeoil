@@ -285,6 +285,8 @@ class SnakeOilTranspilerBase:
                     name_node = child.child_by_field_name("name")
                     if name_node:
                         mname = self.sanitize_name(self.get_text(name_node))
+                        if mname and mname[:1].isupper():
+                            self._class_constants[class_name].add(mname)
                         this_body.add(mname)
                 elif child.type == "alias":
                     if len(child.children) > 1:

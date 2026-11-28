@@ -130,16 +130,29 @@ class _LiteralExpressions:
     def _resolve_hash(self, node: Node) -> ast.expr:
         keys: list[ast.expr] = []
         values: list[ast.expr] = []
+        error_sym: Node | None = None
         for child in node.children:
             if child.type == "comment":
                 continue
+            if child.type == "ERROR":
+                for sub in child.children:
+                    if sub.type in ("simple_symbol", "symbol", "bare_symbol"):
+                        error_sym = sub
+                continue
             if child.type == "pair":
-                keys.append(
-                    self.resolve_expression(child.child_by_field_name("key"))
-                )
-                values.append(
-                    self.resolve_expression(child.child_by_field_name("value"))
-                )
+                key_node = child.child_by_field_name("key")
+                val_expr = self.resolve_expression(child.child_by_field_name("value"))
+                if (
+                    error_sym is not None
+                    and key_node is not None
+                    and self.get_text(key_node).strip() == ""
+                ):
+                    keys.append(self.resolve_expression(error_sym))
+                    values.append(val_expr)
+                    error_sym = None
+                else:
+                    keys.append(self.resolve_expression(key_node))
+                    values.append(val_expr)
         return ast.Call(
             func=ast.Name(id="Hash", ctx=ast.Load()),
             args=[ast.Dict(keys=keys, values=values)],
