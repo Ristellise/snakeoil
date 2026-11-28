@@ -1102,6 +1102,13 @@ class Sprite(Renderable):
         center = sdl2.SDL_Point(int(self._ox * zx), int(self._oy * zy))
         sdlr = renderer.sdlrenderer
 
+        from engine import mods
+
+        if mods.enabled("shadows"):
+            from engine.mods.shadows import maybe_render_foot_shadow
+
+            maybe_render_foot_shadow(self, sdlr, dst_x, dst_y, dst_w, dst_h, op)
+
         # Wave distortion path (4px horizontal scanline strips)
         w_amp = float(self._wave_amp) if self._wave_amp else 0.0
         if w_amp > 0 and angle == 0.0:
@@ -1328,6 +1335,8 @@ class Tilemap(Renderable):
     )
 
     def _compute_bake_key(self) -> tuple:
+        from engine import mods
+
         md = self._map_data
         fl = self._flags
         bmps = tuple(
@@ -1340,6 +1349,7 @@ class Tilemap(Renderable):
             id(fl),
             getattr(fl, "_version", 0),
             bmps,
+            mods.enabled("ao"),
         )
 
     def _ensure_baked(self, renderer: Any) -> None:
@@ -1500,6 +1510,17 @@ class Tilemap(Renderable):
                                         if sh_bits & 8:
                                             sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(dx + 16, dy + 16, 16, 16))
 
+                        # Pass 2b (--mods ao): soft wall/ceiling AO & abyss drop-off lips
+                        from engine import mods
+
+                        if mods.enabled("ao"):
+                            from engine.mods.ao import bake_chunk_ao
+
+                            a5_bmp = self._bitmaps[4] if len(self._bitmaps) > 4 else None
+                            bake_chunk_ao(
+                                sdlr, md, flags_data, a5_bmp, cx0, cy0, cw_t, ch_t, bake_blend
+                            )
+
                         # Pass 3: z=2 upper B..E non-star tiles
                         if mz >= 3:
                             for ty in range(cy0, cy0 + ch_t):
@@ -1575,11 +1596,14 @@ class Tilemap(Renderable):
         lower_chunks, upper_chunks = self._baked_frames[anim_idx]
         chunks = upper_chunks if upper else lower_chunks
 
+        from engine.mods.runtime import get_map_zoom
+
+        zoom = get_map_zoom()
         vp = self._viewport
         vx = int(vp._rect.x - vp._ox) if vp else 0
         vy = int(vp._rect.y - vp._oy) if vp else 0
-        vw = int(vp._rect.width) if vp else Graphics.width()
-        vh = int(vp._rect.height) if vp else Graphics.height()
+        vw = int((vp._rect.width if vp else Graphics.width()) / zoom)
+        vh = int((vp._rect.height if vp else Graphics.height()) / zoom)
         ox = int(self._ox)
         oy = int(self._oy)
 

@@ -298,17 +298,29 @@ class Input(metaclass=RubyClassMeta):
             Input._current_keys = new_pressed
 
             # Still pump SDL2 events (for window close, etc.)
+            from engine import mods
+            from engine.mods.runtime import handle_sdl_event
+
+            has_mods = bool(mods.active_mods())
             for event in sdl2.ext.get_events():
                 if event.type == sdl2.SDL_QUIT:
                     sys.exit(0)
+                if has_mods:
+                    handle_sdl_event(event)
             return
 
         # --- SDL2 fallback path ---
+        from engine import mods
+        from engine.mods.runtime import handle_sdl_event
+
+        has_mods = bool(mods.active_mods())
         events = sdl2.ext.get_events()
         for event in events:
             if event.type == sdl2.SDL_QUIT:
                 sys.exit(0)
-            elif event.type == sdl2.SDL_KEYDOWN:
+            if has_mods:
+                handle_sdl_event(event)
+            if event.type == sdl2.SDL_KEYDOWN:
                 sym = event.key.keysym.sym
                 if sym not in Input._current_keys:
                     Input._triggered_keys.add(sym)

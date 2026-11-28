@@ -547,12 +547,41 @@ def _build_parser():
         default=None,
         help="Boot directly onto MAP at (X, Y) (e.g. --teleport 1,9,7)",
     )
+    p.add_argument(
+        "--mods",
+        nargs="?",
+        const="default",
+        default=None,
+        metavar="MODS",
+        help="Enable optional enhancements (default: ao,shadows,turbo,zoom; or comma-separated / 'all')",
+    )
+    p.add_argument(
+        "--list-mods",
+        action="store_true",
+        help="List all available --mods enhancements and exit",
+    )
     return p
 
 
 def main():
     parser = _build_parser()
     args = parser.parse_args()
+
+    if args.list_mods:
+        from engine.mods import DEFAULT_MODS, MOD_SPECS
+
+        print("Available --mods:")
+        for m_name, m_desc in MOD_SPECS.items():
+            tag = " [in --mods default]" if m_name in DEFAULT_MODS else ""
+            print(f"  - {m_name:<8} {m_desc}{tag}")
+        return
+
+    if args.mods is not None:
+        from engine import mods
+
+        enabled_list = mods.configure(args.mods)
+        if enabled_list:
+            print(f"[Mods] Enabled: {', '.join(enabled_list)}")
 
     if args.download_rtp:
         from engine.rgss.rtp import ensure_rtp

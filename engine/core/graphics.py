@@ -127,14 +127,30 @@ class Graphics(metaclass=_GraphicsMeta):
         Graphics._props["frame_count"] = _state._frame_count
 
         # --- Rendering ---
+        from engine import mods
+        from engine.mods.runtime import (
+            get_map_zoom,
+            is_turbo_active,
+            render_xray_overlay,
+        )
+
+        fc = int(Graphics._props.get("frame_count", 0))
+        turbo = is_turbo_active()
+        # In turbo mode, skip GPU rendering on 2 out of every 3 frames unless a screenshot/exit is queued
+        if (
+            turbo
+            and (fc % 3 != 0)
+            and not Graphics._pending_screenshots
+            and not Graphics._exit_after_present
+            and Graphics._frozen_texture is None
+        ):
+            return
+
         _state._renderer.clear(sdl2.ext.Color(0, 0, 0))
         sdl2.SDL_SetRenderDrawBlendMode(
             _state._renderer.sdlrenderer, sdl2.SDL_BLENDMODE_BLEND
         )
 
-        # Sort live elements by (viewport.z, element.z) and render visible ones.
-        # Viewports themselves render at the top of their z-layer (after their
-        # child sprites) to apply viewport color/tone overlays.
         from .renderables import Viewport
 
         def _sort_key(e: Any) -> tuple[int, int]:
@@ -143,14 +159,14 @@ class Graphics(metaclass=_GraphicsMeta):
             vp = getattr(e, "_viewport", None)
             if vp is not None:
                 return (int(vp._z), int(e._z))
-            # Top-level element (no viewport, e.g. Window): competes at top-level z,
-            # drawn after same-z viewports.
             return (int(e._z), 10**8 + 1)
 
         active_elements = [e for e in _state._elements if not e.disposed()]
         active_elements.sort(key=_sort_key)
         sdlr = _state._renderer.sdlrenderer
         active_clip_vp: Any = None
+        map_zoom = get_map_zoom()
+        active_scale: float = 1.0
         for element in active_elements:
             vp = getattr(element, "_viewport", None)
             if vp is not None and (vp.disposed() or not vp._visible):
@@ -173,9 +189,33 @@ class Graphics(metaclass=_GraphicsMeta):
                     )
                 else:
                     sdl2.SDL_RenderSetClipRect(sdlr, None)
+            # Apply live map zoom to @viewport1 (z == 0) elements when active
+            want_scale = (
+                map_zoom
+                if (
+                    map_zoom != 1.0
+                    and vp is not None
+                    and int(vp._z) == 0
+                    and not isinstance(element, Viewport)
+                )
+                else 1.0
+            )
+            if want_scale != active_scale:
+                active_scale = want_scale
+                sdl2.SDL_RenderSetScale(sdlr, active_scale, active_scale)
             element.render(_state._renderer)
+        if active_scale != 1.0:
+            sdl2.SDL_RenderSetScale(sdlr, 1.0, 1.0)
         if active_clip_vp is not None:
             sdl2.SDL_RenderSetClipRect(sdlr, None)
+
+        if mods.enabled("xray"):
+            render_xray_overlay(sdlr, Graphics._width, Graphics._height)
+
+        if mods.enabled("bloom"):
+            from engine.mods.bloom import apply_bloom
+
+            apply_bloom(sdlr, Graphics._width, Graphics._height, target_tex=None)
 
         # Brightness overlay (dim the screen if brightness < 255)
         # If frozen via Graphics.freeze, overlay the frozen snapshot texture
@@ -212,11 +252,12 @@ class Graphics(metaclass=_GraphicsMeta):
             raise SystemExit(0)
 
         # --- Frame rate control ---
-        target_delay = 1.0 / max(1, Graphics._props.get("frame_rate", 60))
-        now = time.time()
-        elapsed = now - Graphics._last_time
-        if elapsed < target_delay:
-            time.sleep(target_delay - elapsed)
+        if not turbo:
+            target_delay = 1.0 / max(1, Graphics._props.get("frame_rate", 60))
+            now = time.time()
+            elapsed = now - Graphics._last_time
+            if elapsed < target_delay:
+                time.sleep(target_delay - elapsed)
         Graphics._last_time = time.time()
 
     _frozen_texture: Any = None
@@ -511,6 +552,13 @@ class Graphics(metaclass=_GraphicsMeta):
                     continue
                 if element.visible():
                     element.render(_state._renderer)
+
+            from engine import mods
+
+            if mods.enabled("bloom"):
+                from engine.mods.bloom import apply_bloom
+
+                apply_bloom(sdlr, w, h, target_tex=target)
 
             surf_ptr = sdl2.SDL_CreateRGBSurfaceWithFormat(
                 0, w, h, 32, sdl2.SDL_PIXELFORMAT_ABGR8888
