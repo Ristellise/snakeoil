@@ -17,12 +17,14 @@ SDL2_ttf is used for actual text rendering (see ``Bitmap.draw_text``).
 from __future__ import annotations
 
 import os
+from collections import UserString
 from typing import Any
 
 import sdl2
 import sdl2.sdlttf as sdlttf
 
 from ..builtin import Color
+from ..ruby.metaprogramming import RubyClassMeta
 
 # Track TTF init state.
 _ttf_initialized = False
@@ -31,11 +33,18 @@ _ttf_initialized = False
 _font_cache: dict[tuple, Any] = {}
 
 # Search paths for font files (Windows Fonts dir + game Fonts folder).
-_FONT_SEARCH_PATHS: list[str] = [
-    os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts"),
-    "Fonts",
-    "unpacked_game/Fonts",
-]
+def _font_search_paths() -> list[str]:
+    from engine.rgss import archive
+    game_dir = archive.get_game_dir()
+    return [
+        os.path.join(game_dir, "Fonts") if game_dir else "",
+        "Fonts",
+        os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts"),
+        "/usr/share/fonts/koruri",
+        "/usr/share/fonts/noto-cjk",
+        "/usr/share/fonts/TTF",
+        "/usr/share/fonts",
+    ]
 
 
 def _ensure_ttf() -> None:
@@ -52,7 +61,7 @@ def _resolve_font_file(name: str) -> str | None:
     Tries exact match, then common extensions (``.ttf``, ``.ttc``, ``.otf``),
     case-insensitively, in each search path.
     """
-    for d in _FONT_SEARCH_PATHS:
+    for d in _font_search_paths():
         if not os.path.isdir(d):
             continue
         # Exact match
@@ -73,11 +82,18 @@ def _resolve_font_file(name: str) -> str | None:
     return None
 
 
+_callable_class_cache: dict[type, type] = {}
+
+
 def _make_callable(value: Any) -> Any:
     """Wrap a non-callable value so ``value()`` returns *value*.
 
     Mirrors the helper in ``engine.rgss.functions``. Used so transpiled
     ``font.color()`` reads work on plain Color/int/bool values.
+
+    The wrapper class is cached per type — creating a new class via
+    ``type()`` on every call (as the original did) is extremely expensive
+    and dominated frame time when sorting renderables by ``.z``.
     """
     if callable(value):
         return value
@@ -86,8 +102,15 @@ def _make_callable(value: Any) -> Any:
         return _CallableNone
     if base is bool:
         return _CallableBool(value)
+    cls = _callable_class_cache.get(base)
+    if cls is None:
+        try:
+            cls = type("_C", (base,), {"__call__": lambda self, *a, **k: self})
+            _callable_class_cache[base] = cls
+        except (TypeError, ValueError):
+            return lambda *a, _v=value, **k: _v
     try:
-        return type("_C", (base,), {"__call__": lambda self, *a, **k: value})(value)
+        return cls(value)
     except (TypeError, ValueError):
         return lambda *a, _v=value, **k: _v
 
@@ -133,7 +156,7 @@ class _CallableBool:
         return repr(self._value)
 
 
-class Font:
+class Font(metaclass=RubyClassMeta):
     """RGSS Font — text font for ``Bitmap#draw_text``.
 
     Properties (per manual): ``name``, ``size``, ``bold``, ``italic``,
@@ -185,9 +208,9 @@ class Font:
         data = self.__dict__.get("_data", {})
         if name in data:
             return _make_callable(data[name])
-        raise AttributeError(
-            f"{type(self).__name__!r} object has no attribute {name!r}"
-        )
+        from engine.ruby.metaprogramming import _remap_bang_is
+
+        return _remap_bang_is(self, name)
 
     def __setattr__(self, name: str, value: Any) -> None:
         """Redirect property writes to ``_data``; underscore attrs to normal."""
@@ -200,10 +223,14 @@ class Font:
         """``len(font)`` returns the font size (transpiler routes ``.size`` → ``len``)."""
         return self._data.get("size", 0)
 
+    def __call__(self, *a: Any, **k: Any) -> "Font":
+        """Return self so transpiled ``bitmap.font()`` works without wrapping."""
+        return self
+
     # --- Class methods ---
 
     @staticmethod
-    def exist_is(name: str) -> bool:
+    def exist(name: str) -> bool:
         """Ruby ``Font.exist?`` — true if the font file exists on disk."""
         n = str(name)
         # Accept a single name or first of an array
@@ -255,9 +282,11 @@ class Font:
         """
         _ensure_ttf()
         names = self._data["name"]
-        if isinstance(names, str):
-            names = [names]
-        size = max(1, int(self._data["size"]))
+        if isinstance(names, (str, UserString)):
+            names = [str(names)]
+        # RGSS3 Font#size is in pixels (default 24px); SDL2_ttf TTF_OpenFont
+        # takes point size at 72 DPI (24px @ 96 DPI = 18pt).
+        size = max(1, int(round(int(self._data["size"]) * 0.75)))
         bold = 1 if self._data["bold"] else 0
         italic = 1 if self._data["italic"] else 0
         key = (None, size, bold, italic)
@@ -280,9 +309,19 @@ class Font:
                     return font
             except Exception:
                 continue
-        # Fallback: try common Japanese fonts (for Japanese games that
-        # specify Verdana/Arial which lack Japanese glyphs)
-        for n in ["meiryo", "msgothic", "msmincho", "YuGothic", "arial", "verdana"]:
+        # Fallback: try bundled game fonts & common Japanese/CJK fonts
+        for n in [
+            "VL-Gothic-Regular",
+            "VL-PGothic-Regular",
+            "Koruri-Regular",
+            "NotoSansCJK-Regular",
+            "meiryo",
+            "msgothic",
+            "msmincho",
+            "YuGothic",
+            "arial",
+            "verdana",
+        ]:
             path = _resolve_font_file(n)
             if path:
                 key = (path, size, bold, italic)

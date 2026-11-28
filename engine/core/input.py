@@ -11,6 +11,10 @@ state. ``Input.dir4`` / ``Input.dir8`` return numpad-style direction codes.
 from __future__ import annotations
 
 import sys
+from collections import UserString
+from typing import Any
+
+from engine.ruby.metaprogramming import RubyClassMeta
 
 import sdl2
 import sdl2.ext
@@ -78,11 +82,45 @@ except Exception:
     def _win32_pressed(sym: str) -> bool:
         return False
 
+# TAS player — when set (via set_tas), replaces real input with scripted input
+_tas_player: Any = None
+
+
+def set_tas(player: Any) -> None:
+    """Enable TAS mode: inject scripted input instead of polling Win32/SDL2."""
+    global _tas_player
+    _tas_player = player
+    Input._current_keys.clear()
+    Input._triggered_keys.clear()
+    Input._repeated_keys.clear()
+    Input._hold_frames.clear()
+
+    # Ignore physical keyboard/mouse SDL events so user input never interferes
+    for ev_type in (
+        sdl2.SDL_KEYDOWN,
+        sdl2.SDL_KEYUP,
+        sdl2.SDL_TEXTINPUT,
+        sdl2.SDL_MOUSEMOTION,
+        sdl2.SDL_MOUSEBUTTONDOWN,
+        sdl2.SDL_MOUSEBUTTONUP,
+        sdl2.SDL_MOUSEWHEEL,
+    ):
+        sdl2.SDL_EventState(ev_type, sdl2.SDL_IGNORE)
+
+    # Append TAS notice to window title
+    from . import _state
+
+    if _state._window is not None:
+        suffix = " — TAS enabled, keyboard/mouse inputs disabled"
+        cur_title = getattr(_state._window, "title", "SnakeOil Engine")
+        if suffix not in cur_title:
+            _state._window.title = f"{cur_title}{suffix}"
+
 # Symbol type from engine.ruby — used so :C / :B / :DOWN match.
 # We accept any hashable as a key (symbols are strings after transpiling).
 
 
-class Input:
+class Input(metaclass=RubyClassMeta):
     """RGSS Input module — keyboard state tracking via SDL2 events.
 
     All methods are static. Key state is tracked in class-level sets.
@@ -146,12 +184,68 @@ class Input:
     _repeated_keys: set[int] = set()
     # Frames each held key has been down (for auto-repeat timing)
     _hold_frames: dict[int, int] = {}
+    # Input history for deterministic crash reproduction:
+    # list of (input_frame, "press" | "release", sym_name)
+    _input_frame: int = 0
+    _prev_syms: set[str] = set()
+    _history: list[tuple[int, str, str]] = []
+
+    @staticmethod
+    def _record_frame_syms(current_syms: set[str]) -> None:
+        """Record press/release transitions for deterministic TAS export."""
+        f = Input._input_frame
+        for sym in sorted(current_syms - Input._prev_syms):
+            Input._history.append((f, "press", sym))
+        for sym in sorted(Input._prev_syms - current_syms):
+            Input._history.append((f, "release", sym))
+        Input._prev_syms = set(current_syms)
+        Input._input_frame += 1
+
+    @staticmethod
+    def export_tas_script(path: str = "crash_repro.txt") -> str:
+        """Write a deterministic TAS script reproducing all inputs up to now."""
+        from engine.ruby.functions import get_initial_seed
+
+        lines = [
+            "# Auto-generated crash reproduction TAS script",
+            f"# Run with: .venv/bin/python main.py --tas {path}",
+            f"seed {get_initial_seed()}",
+        ]
+        # Pair each press with its release frame
+        press_start: dict[str, int] = {}
+        spans: list[tuple[int, int, str]] = []
+        for ev_frame, action, sym in Input._history:
+            if action == "press":
+                press_start[sym] = ev_frame
+            elif action == "release" and sym in press_start:
+                start_f = press_start.pop(sym)
+                spans.append((start_f, max(1, ev_frame - start_f), sym))
+        for sym, start_f in press_start.items():
+            spans.append((start_f, max(1, Input._input_frame - start_f), sym))
+        spans.sort()
+
+        cur_frame = 0
+        for start_f, dur, sym in spans:
+            if start_f > cur_frame:
+                lines.append(f"wait {start_f - cur_frame}")
+                cur_frame = start_f
+            if dur == 1:
+                lines.append(f"press {sym}")
+                cur_frame += 1
+            else:
+                lines.append(f"hold {sym} {dur}")
+                cur_frame += dur
+        if Input._input_frame > cur_frame:
+            lines.append(f"wait {Input._input_frame - cur_frame}")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        return path
 
     @staticmethod
     def _normalize(sym: object) -> str:
         """Normalize a symbol/key argument to a string key name."""
-        if isinstance(sym, str):
-            return sym
+        if isinstance(sym, (str, UserString)):
+            return sym.data if isinstance(sym, UserString) else sym
         # Symbol objects (from transpiler) — use their string form
         s = str(sym)
         # Symbols may transpile to "C" or ":C" — strip leading colon
@@ -163,9 +257,19 @@ class Input:
 
         Uses Win32 GetAsyncKeyState (which works regardless of window focus)
         as the primary source. Falls back to SDL2 events if Win32 unavailable.
+        If a TAS player is active, uses scripted input instead.
         """
         Input._triggered_keys.clear()
         Input._repeated_keys.clear()
+
+        if _tas_player is not None:
+            _tas_player.update()
+            Input._record_frame_syms({str(k) for k in Input._current_keys})
+            # Still pump SDL2 events for window close
+            for event in sdl2.ext.get_events():
+                if event.type == sdl2.SDL_QUIT:
+                    sys.exit(0)
+            return
 
         if _user32 is not None:
             # --- Win32 path: poll all symbols via GetAsyncKeyState ---
@@ -225,6 +329,12 @@ class Input:
             if f >= 30 and (f - 30) % 6 == 0:
                 Input._repeated_keys.add(sym)
 
+        # Record symbol-level state for crash repro export
+        active_syms = {
+            sym for sym in Input._KEY_MAP if Input.press(sym)
+        }
+        Input._record_frame_syms(active_syms)
+
     @staticmethod
     def _keys_for(sym: object) -> set[int]:
         """Get the set of SDL2 keycodes for a symbol (SDL2 fallback path)."""
@@ -232,34 +342,34 @@ class Input:
         return Input._KEY_MAP.get(name, set())
 
     @staticmethod
-    def press_is(sym: object) -> bool:
+    def press(sym: object) -> bool:
         """True if any key mapped to *sym* is currently held down."""
         name = Input._normalize(sym)
-        if _user32 is not None:
+        if _user32 is not None or _tas_player is not None:
             return name in Input._current_keys
         return bool(Input._keys_for(sym) & Input._current_keys)
 
     @staticmethod
-    def trigger_is(sym: object) -> bool:
+    def trigger(sym: object) -> bool:
         """True if any key mapped to *sym* was pressed this frame."""
         name = Input._normalize(sym)
-        if _user32 is not None:
+        if _user32 is not None or _tas_player is not None:
             return name in Input._triggered_keys
         return bool(Input._keys_for(sym) & Input._triggered_keys)
 
     @staticmethod
-    def repeat_is(sym: object) -> bool:
+    def repeat(sym: object) -> bool:
         """True if any key mapped to *sym* was pressed or auto-repeated."""
         name = Input._normalize(sym)
-        if _user32 is not None:
+        if _user32 is not None or _tas_player is not None:
             return name in Input._repeated_keys
         return bool(Input._keys_for(sym) & Input._repeated_keys)
 
     @staticmethod
     def dir4() -> int:
         """4-direction input as numpad code (2/4/6/8), or 0 if none."""
-        vertical = Input.press_is("DOWN") - Input.press_is("UP")
-        horizontal = Input.press_is("RIGHT") - Input.press_is("LEFT")
+        vertical = Input.press("DOWN") - Input.press("UP")
+        horizontal = Input.press("RIGHT") - Input.press("LEFT")
         if vertical < 0:
             return 8  # up
         if vertical > 0:
@@ -273,10 +383,10 @@ class Input:
     @staticmethod
     def dir8() -> int:
         """8-direction input as numpad code (1-9 except 5), or 0 if none."""
-        down = Input.press_is("DOWN")
-        up = Input.press_is("UP")
-        left = Input.press_is("LEFT")
-        right = Input.press_is("RIGHT")
+        down = Input.press("DOWN")
+        up = Input.press("UP")
+        left = Input.press("LEFT")
+        right = Input.press("RIGHT")
         if down and left:
             return 1
         if down and right:

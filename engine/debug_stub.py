@@ -21,6 +21,7 @@ from __future__ import annotations
 import functools
 import inspect
 import time
+from collections import UserString
 from pathlib import Path
 from typing import Any, Callable
 
@@ -50,10 +51,10 @@ def _log_call(name: str, args: tuple, kwargs: dict) -> None:
 def _fmt_arg(val: Any, depth: int = 0) -> str:
     if depth > 2:
         return "..."
-    if isinstance(val, str):
+    if isinstance(val, (str, UserString)):
         if len(val) > 40:
-            return repr(val[:37] + "...")
-        return repr(val)
+            return repr(str(val)[:37] + "...")
+        return repr(str(val))
     if isinstance(val, (int, float, bool, type(None))):
         return repr(val)
     if isinstance(val, (list, tuple)):

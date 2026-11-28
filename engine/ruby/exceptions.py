@@ -1,0 +1,119 @@
+"""Ruby exception classes.
+
+Ruby's exception hierarchy (per ``.tmp/rgss/s_exceptions.html``):
+
+    Exception
+      NoMemoryError
+      ScriptError
+        NotImplementedError
+        SyntaxError
+      StandardError
+        ArgumentError
+        IndexError
+        IOError
+          EOFError
+        LocalJumpError
+        NameError
+          NoMethodError
+        RangeError
+          FloatDomainError
+        RegexpError
+        RuntimeError
+        SystemCallError
+        SystemStackError
+        TypeError
+        ZeroDivisionError
+        RGSSError          (RGSS internal — disposed Bitmap/Sprite access)
+      SystemExit
+      fatal                (not visible — omitted)
+
+Design: Ruby exceptions that share a name AND semantics with a Python builtin
+are aliased to the Python builtin so ``rescue X`` (→ ``except X``) catches
+Python-internal instances of that exception too (e.g. a Python ``TypeError``
+from a bad operation is caught by ``rescue TypeError``). Ruby-specific
+exceptions with no Python equivalent are new classes under ``StandardError``.
+
+The hierarchy is not perfectly Ruby-faithful (e.g. Python's ``NotImplementedError``
+is not under our ``ScriptError``), but no script does ``rescue ScriptError``;
+the names exist so ``raise``/``rescue`` resolve.
+"""
+
+import builtins as _builtins
+
+
+class StandardError(Exception):
+    """Ruby ``StandardError`` — common base for most runtime errors.
+
+    ``rescue`` with no class catches ``StandardError`` and subclasses in Ruby.
+    (The transpiler maps bare ``rescue`` to ``except Exception``, which is a
+    superset — close enough.)
+    """
+
+
+class RGSSError(StandardError):
+    """RGSS internal error (e.g. accessing a disposed Bitmap/Sprite).
+
+    Per ``.tmp/rgss/gc_rgsserror.html``: superclass is ``StandardError``.
+    """
+
+
+# --- Ruby-specific exceptions (no Python equivalent) ---
+
+class ArgumentError(StandardError):
+    """Wrong number of arguments or invalid argument values."""
+
+
+class RangeError(StandardError):
+    """Value out of range (e.g. integer conversion overflow)."""
+
+
+class FloatDomainError(RangeError):
+    """Converting Infinity/NaN to Integer, or comparing to NaN."""
+
+
+class NoMethodError(_builtins.NameError):
+    """Calling an undefined method. Ruby: ``NoMethodError < NameError``.
+
+    Subclasses Python's ``NameError`` so ``rescue NameError`` catches both
+    Python-internal ``NameError`` (undefined constant) and ``NoMethodError``.
+    """
+
+
+class RegexpError(StandardError):
+    """Regular expression compilation failure."""
+
+
+class SystemCallError(StandardError):
+    """System call failure (Ruby ``Errno::EXXX`` base)."""
+
+
+class SystemStackError(StandardError):
+    """Stack overflow."""
+
+
+class LocalJumpError(StandardError):
+    """No jump destination for ``next``/``break``/``return``."""
+
+
+class NoMemoryError(Exception):
+    """Memory allocation failure."""
+
+
+class ScriptError(Exception):
+    """Script error (base for ``NotImplementedError``/``SyntaxError``)."""
+
+
+# --- Aliases for Python builtins with the same name + semantics ---
+# These catch Python-internal instances too (e.g. ``1 + "a"`` → Python
+# ``TypeError`` is caught by ``rescue TypeError``).
+
+TypeError = _builtins.TypeError
+RuntimeError = _builtins.RuntimeError
+ZeroDivisionError = _builtins.ZeroDivisionError
+NotImplementedError = _builtins.NotImplementedError
+IndexError = _builtins.IndexError
+IOError = _builtins.OSError  # Py3: IOError is an alias of OSError
+EOFError = _builtins.EOFError
+NameError = _builtins.NameError
+SyntaxError = _builtins.SyntaxError
+SystemExit = _builtins.SystemExit

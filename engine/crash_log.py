@@ -54,12 +54,15 @@ def _format_frame_locals(tb: TracebackType | None) -> str:
     """
     lines: list[str] = []
     seen: set[int] = set()
-    frame = tb.tb_frame if tb is not None else None
+    curr_tb = tb
     depth = 0
-    while frame is not None and depth < 50:
+    while curr_tb is not None and depth < 50:
+        frame = curr_tb.tb_frame
+        lineno = curr_tb.tb_lineno
+        curr_tb = curr_tb.tb_next
         fid = id(frame)
         if fid in seen:
-            break
+            continue
         seen.add(fid)
         locs = frame.f_locals
         co = frame.f_code
@@ -71,7 +74,7 @@ def _format_frame_locals(tb: TracebackType | None) -> str:
         max_locals = 9999 if is_transpiled else _MAX_LOCALS_PER_FRAME
         if len(locs) <= max_locals and locs:
             lines.append(
-                f"    [{co.co_filename}:{frame.f_lineno}] {co.co_name} locals:"
+                f"    [{co.co_filename}:{lineno}] {co.co_name} locals:"
             )
             for key in sorted(locs):
                 # Skip dunder/private noise
@@ -100,21 +103,60 @@ def _format_frame_locals(tb: TracebackType | None) -> str:
                     if isinstance(val, type):
                         continue
                 lines.append(f"        {key} = {_safe_repr(val)}")
-        frame = frame.f_back
         depth += 1
     return "\n".join(lines) if lines else ""
 
 
-def log_exception(context: str, exc: BaseException, *, to_stderr: bool = True) -> None:
-    """Log an exception with full traceback and frame locals.
+def _format_game_context(
+    screenshot_path: str | None,
+    repro_path: str | None,
+    state_path: str | None,
+) -> str:
+    """Summarize engine frame count, active scene/map/event, and crash artifacts."""
+    from .core import _state
+    from .ruby import g
+
+    info: list[str] = [f"    frame_count = {_state._frame_count}"]
+    try:
+        if g.game_map is not None:
+            info.append(f"    map_id = {g.game_map.map_id()}")
+            interp = g.game_map.interpreter()
+            if interp is not None:
+                info.append(f"    active_event_id = {interp.event_id()}")
+        if g.game_player is not None:
+            info.append(f"    player_pos = ({g.game_player.x()}, {g.game_player.y()})")
+    except Exception:
+        pass
+    if screenshot_path:
+        info.append(f"    screenshot = {screenshot_path}")
+    if repro_path:
+        info.append(f"    tas_repro = {repro_path}")
+    if state_path:
+        info.append(f"    save_state = {state_path}")
+    return "\n".join(info)
+
+
+def log_exception(
+    context: str,
+    exc: BaseException,
+    *,
+    to_stderr: bool = True,
+    screenshot_path: str | None = None,
+    repro_path: str | None = None,
+    state_path: str | None = None,
+) -> None:
+    """Log an exception with full traceback, game context, and frame locals.
 
     *context* is a short label (e.g. ``"load 005_DataManager.py"``).
     """
     if not _started:
         start_log()
     tb_str = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    ctx_str = _format_game_context(screenshot_path, repro_path, state_path)
     locals_str = _format_frame_locals(exc.__traceback__)
     entry = f"\n--- [{datetime.now():%H:%M:%S}] {context} ---\n{tb_str}"
+    if ctx_str:
+        entry += f"\n  Crash context & artifacts:\n{ctx_str}\n"
     if locals_str:
         entry += f"\n  Frame locals:\n{locals_str}\n"
     with open(LOG_PATH, "a", encoding="utf-8") as f:

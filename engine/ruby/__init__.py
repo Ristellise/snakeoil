@@ -8,7 +8,59 @@ from ._globals import g, GlobalVars
 from .hash import Hash
 from .array import Array, _invoke_block
 from .string import RubyString
-from .functions import RE_MATCH, sprintf, loop, each, _rescue, _aset, _augassign_attr, _register_scoped, _self_ref, rand, srand, _ruby_truthy, _const_get
+from .rb_time import Time
+from .marshal import Marshal
+from .rb_math import Math
+from .rb_gc import GC
+from .rb_fiber import Fiber, FiberError
+from .exceptions import (
+    StandardError,
+    RGSSError,
+    ArgumentError,
+    RangeError,
+    FloatDomainError,
+    NoMethodError,
+    RegexpError,
+    SystemCallError,
+    SystemStackError,
+    LocalJumpError,
+    NoMemoryError,
+    ScriptError,
+    TypeError,
+    RuntimeError,
+    ZeroDivisionError,
+    NotImplementedError,
+    IndexError,
+    IOError,
+    EOFError,
+    NameError,
+    SyntaxError,
+    SystemExit,
+)
+
+# Ruby built-in class aliases. Scripts reference these by name (e.g.
+# ``isinstance(diagram, String)``) and reopen them (``class String``).
+# They must point to the real Python type so ``is_a?`` / ``instance_of?``
+# checks work and ``_reopen_class`` copies methods onto the right class.
+import numbers as _numbers
+import re as _re
+
+String = RubyString
+Integer = int
+Float = float
+Numeric = _numbers.Number  # common base of int & float for is_a?(Numeric)
+Object = None  # set below, after RubyObject is imported
+# NilClass/TrueClass/FalseClass: Python's NoneType/bool can't be subclassed,
+# so we use RubyObject as a placeholder. Scripts reopen them to add methods
+# but never check is_a?(NilClass) etc.
+NilClass = None  # set below, after RubyObject is imported
+TrueClass = None  # set below, after RubyObject is imported
+FalseClass = None  # set below, after RubyObject is imported
+Symbol = str  # symbols are strings in our implementation
+Proc = object  # placeholder — blocks are plain Python callables
+Range = range
+from .functions import RE_MATCH, RubyRegexp, sprintf, loop, each, _rescue, _aset, _augassign_attr, _register_scoped, _self_ref, rand, srand, _ruby_truthy, _cmp, _ruby_div, _to_i, _to_f, _to_s, _next, _ceil, _floor, _round, _truncate, _even, _odd, _pred, _chr, _gcd, _digits, _divmod, _pow, _finite, _nan, _step, _to_a, _const_get, _defined, _re_compile, ruby_eval, raise_, p, puts, proc, caller, _next_block, _break_block
+Regexp = RubyRegexp
 from .macros import (
     attr_reader,
     attr_writer,
@@ -28,6 +80,7 @@ from .macros import (
 from .metaprogramming import (
     _classmethod,
     _reopen_class,
+    _RubyMethod,
     Enumerable,
     Comparable,
     Kernel,
@@ -40,12 +93,47 @@ from .metaprogramming import (
     define_method,
 )
 
+# Now that RubyObject is imported, wire up Object and Proc aliases
+Object = RubyObject
+NilClass = RubyObject
+TrueClass = RubyObject
+FalseClass = RubyObject
+Proc = _RubyMethod
+
 __all__ = [
     "g",
     "GlobalVars",
     "Hash",
     "Array",
     "RubyString",
+    "Time",
+    "Marshal",
+    "Math",
+    "GC",
+    "Fiber",
+    "FiberError",
+    "StandardError",
+    "RGSSError",
+    "ArgumentError",
+    "RangeError",
+    "FloatDomainError",
+    "NoMethodError",
+    "RegexpError",
+    "SystemCallError",
+    "SystemStackError",
+    "LocalJumpError",
+    "NoMemoryError",
+    "ScriptError",
+    "TypeError",
+    "RuntimeError",
+    "ZeroDivisionError",
+    "NotImplementedError",
+    "IndexError",
+    "IOError",
+    "EOFError",
+    "NameError",
+    "SyntaxError",
+    "SystemExit",
     "_invoke_block",
     "RE_MATCH",
     "sprintf",
@@ -54,7 +142,21 @@ __all__ = [
     "_rescue",
     "_aset",
     "_ruby_truthy",
+    "_cmp",
+    "_ruby_div",
+    "_to_i",
+    "_to_f",
+    "_to_s",
+    "_next",
+    "_ceil",
+    "_floor",
+    "_round",
+    "_truncate",
     "_const_get",
+    "_defined",
+    "_re_compile",
+    "ruby_eval",
+    "raise_",
     "_augassign_attr",
     "_register_scoped",
     "_self_ref",
@@ -79,6 +181,18 @@ __all__ = [
     "Kernel",
     "Singleton",
     "RubyObject",
+    "String",
+    "Integer",
+    "Float",
+    "Numeric",
+    "Object",
+    "NilClass",
+    "TrueClass",
+    "FalseClass",
+    "Symbol",
+    "Proc",
+    "Range",
+    "Regexp",
     "Struct",
     "instance_eval",
     "class_eval",

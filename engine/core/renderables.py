@@ -6,14 +6,16 @@ an element removes it from the render list."""
 
 from __future__ import annotations
 
+from collections import UserString
 from typing import Any
 
 import sdl2
 import sdl2.ext
 import sdl2.sdlttf as sdlttf
+from ctypes import byref as _byref
 
 from ..builtin import Color, Rect, Tone
-from ..ruby.metaprogramming import RubyClassMeta
+from ..ruby.metaprogramming import RubyClassMeta, RubyObject
 from . import _state
 from .font import Font, _make_callable
 from engine.debug_stub import stub_log
@@ -38,7 +40,10 @@ class Viewport:
         self.ox = 0
         self.oy = 0
         self.visible = True
+        self.color = Color(0, 0, 0, 0)
+        self.tone = Tone(0, 0, 0, 0)
         self.disposed = False
+        _state._elements.append(self)
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):
@@ -48,7 +53,10 @@ class Viewport:
         try:
             return _make_callable(object.__getattribute__(self, "_" + name))
         except AttributeError:
-            raise AttributeError(name)
+            pass
+        from engine.ruby.metaprogramming import _remap_bang_is
+
+        return _remap_bang_is(self, name)
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name.startswith("_"):
@@ -59,14 +67,75 @@ class Viewport:
     def dispose(self) -> None:
         """Mark this viewport as disposed (removed from rendering)."""
         self._disposed = True
+        if self in _state._elements:
+            _state._elements.remove(self)
 
-    def disposed_is(self) -> bool:
+    def disposed(self) -> bool:
         """Ruby ``disposed?``."""
         return self._disposed
+
+    def visible(self) -> bool:
+        """Ruby ``visible``."""
+        return self._visible
+
+    def render(self, renderer: Any) -> None:
+        """Render viewport color/tone overlays over the viewport rect."""
+        if not self._visible or self._disposed:
+            return
+        r = self._rect
+        rx, ry, rw, rh = int(r._x), int(r._y), int(r._width), int(r._height)
+        if rw <= 0 or rh <= 0:
+            return
+        sdl2.SDL_SetRenderDrawBlendMode(
+            renderer.sdlrenderer, sdl2.SDL_BLENDMODE_BLEND
+        )
+        # Tone overlay (darken for negative tone, brighten for positive)
+        t = self._tone
+        if t is not None:
+            tr, tg, tb = float(t._red), float(t._green), float(t._blue)
+            avg = (tr + tg + tb) / 3.0
+            if avg < -1.0:
+                alpha = max(0, min(255, int(-avg)))
+                renderer.fill((rx, ry, rw, rh), sdl2.ext.Color(0, 0, 0, alpha))
+            elif avg > 1.0:
+                alpha = max(0, min(255, int(avg)))
+                cr = max(0, min(255, int(max(0.0, tr))))
+                cg = max(0, min(255, int(max(0.0, tg))))
+                cb = max(0, min(255, int(max(0.0, tb))))
+                renderer.fill((rx, ry, rw, rh), sdl2.ext.Color(cr, cg, cb, alpha))
+        # Color overlay (flash / brightness fade via viewport3.color)
+        c = self._color
+        if c is not None and c._alpha > 0:
+            alpha = max(0, min(255, int(c._alpha)))
+            cr = max(0, min(255, int(c._red)))
+            cg = max(0, min(255, int(c._green)))
+            cb = max(0, min(255, int(c._blue)))
+            renderer.fill((rx, ry, rw, rh), sdl2.ext.Color(cr, cg, cb, alpha))
 
     def update(self) -> None:
         """Per-frame update — no-op for viewports."""
         pass
+
+    def __call__(self, *a: Any, **k: Any) -> "Viewport":
+        """Return self so transpiled ``sprite.viewport()`` works without wrapping."""
+        return self
+
+
+_img_init_done = False
+
+
+def _load_image_from_bytes(data: bytes) -> Any:
+    """Load an SDL surface from raw image bytes (PNG/JPG/etc.)."""
+    global _img_init_done
+    if not _img_init_done:
+        sdl2.sdlimage.IMG_Init(sdl2.sdlimage.IMG_INIT_PNG | sdl2.sdlimage.IMG_INIT_JPG)
+        _img_init_done = True
+    rwops = sdl2.SDL_RWFromMem(data, len(data))
+    surface = sdl2.sdlimage.IMG_Load_RW(rwops, 0)
+    sdl2.SDL_FreeRW(rwops)
+    if surface:
+        return surface.contents
+    return None
 
 
 class Bitmap:
@@ -85,8 +154,8 @@ class Bitmap:
         self._cached_texture = None
         self._font = Font()
 
-        if isinstance(filename_or_width, str):
-            self._sdl_surface = self._load_image_file(filename_or_width)
+        if isinstance(filename_or_width, (str, UserString)):
+            self._sdl_surface = self._load_image_file(str(filename_or_width))
             if self._sdl_surface is None:
                 # Create 32x32 error bitmap as fallback
                 self._sdl_surface = sdl2.SDL_CreateRGBSurface(
@@ -100,32 +169,51 @@ class Bitmap:
                 0, w, h, 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000
             ).contents
 
+    def __getattr__(self, name: str) -> Any:
+        """Remap ``foo_is``/``foo_bang`` → ``foo`` (Ruby ``?``/``!`` suffixes)."""
+        from engine.ruby.metaprogramming import _remap_bang_is
+
+        return _remap_bang_is(self, name)
+
+    def __call__(self, *a: Any, **k: Any) -> "Bitmap":
+        """Return self so transpiled ``sprite.bitmap()`` works without wrapping."""
+        return self
+
     @staticmethod
     def _load_image_file(path: str) -> Any:
-        """Load an image file, searching ``unpacked_game/`` and trying extensions.
+        """Load an image file from the RGSS3A archive or game directory.
 
         RGSS3 passes paths like ``Graphics/System/IconSet`` (no extension).
-        We try ``.png``, ``.jpg``, ``.bmp`` in the game dir.
+        We try ``.png``, ``.jpg``, ``.bmp`` etc. in the archive first,
+        then as loose files in the game directory.
         """
         import os
+        from engine.rgss import archive
 
-        candidates: list[str] = []
-        # If the path already has an extension, use it as-is
         _, ext = os.path.splitext(path)
         if ext:
-            candidates = [path, os.path.join("unpacked_game", path)]
+            names_to_try = [path]
         else:
-            for e in (".png", ".jpg", ".jpeg", ".bmp", ".gif"):
-                candidates.append(path + e)
-                candidates.append(os.path.join("unpacked_game", path + e))
-                candidates.append(os.path.join("unpacked_game", path, e))
+            names_to_try = [path + e for e in (".png", ".jpg", ".jpeg", ".bmp", ".gif")]
 
-        for candidate in candidates:
-            if os.path.isfile(candidate):
-                try:
-                    return sdl2.ext.load_image(candidate)
-                except Exception:
-                    pass
+        # Try archive first.
+        for name in names_to_try:
+            raw = archive.read(name)
+            if raw is not None:
+                surface = _load_image_from_bytes(raw)
+                if surface is not None:
+                    return surface
+
+        # Fallback: loose files in game dir and CWD.
+        game_dir = archive.get_game_dir()
+        for name in names_to_try:
+            for base in (game_dir, ""):
+                candidate = os.path.join(base, name) if base else name
+                if os.path.isfile(candidate):
+                    try:
+                        return sdl2.ext.load_image(candidate)
+                    except Exception:
+                        pass
         return None
 
     def width(self) -> int:
@@ -141,9 +229,26 @@ class Bitmap:
         self._sdl_surface = None
         self._cached_texture = None
 
-    def disposed_is(self) -> bool:
+    def disposed(self) -> bool:
         """Ruby ``disposed?`` — True if the bitmap has been freed."""
         return self._sdl_surface is None
+
+    def dup(self) -> "Bitmap":
+        """Ruby ``Bitmap#dup`` — return a copy of this bitmap with its own surface."""
+        w = max(1, self.width())
+        h = max(1, self.height())
+        copy_bmp = Bitmap(w, h)
+        if self._sdl_surface is not None and copy_bmp._sdl_surface is not None:
+            sdl2.SDL_BlitSurface(self._sdl_surface, None, copy_bmp._sdl_surface, None)
+        return copy_bmp
+
+    def clone(self) -> "Bitmap":
+        """Ruby ``Bitmap#clone`` — alias for ``dup``."""
+        return self.dup()
+
+    def hue_change(self, hue: int) -> None:
+        """Ruby ``Bitmap#hue_change(hue)`` — shift hue in place (no-op stub)."""
+        pass
 
     def rect(self) -> Rect:
         """A Rect covering the full bitmap (0, 0, width, height)."""
@@ -222,6 +327,54 @@ class Bitmap:
         """Clear the entire bitmap to transparent."""
         self.fill_rect(self.rect(), Color(0, 0, 0, 0))
 
+    def gradient_fill_rect(
+        self,
+        x: Rect | int,
+        y: Color | int,
+        width: Color | int | None = None,
+        height: Color | int | None = None,
+        color1: Color | None = None,
+        color2: Color | None = None,
+        vertical: bool = False,
+    ) -> None:
+        """Fill a rectangle with a gradient from *color1* to *color2*.
+
+        Two call forms: ``gradient_fill_rect(x, y, w, h, c1, c2, vertical)``
+        or ``gradient_fill_rect(rect, c1, c2, vertical)``.
+        """
+        if isinstance(x, Rect):
+            r = x
+            c1, c2 = y, width  # type: ignore[assignment]
+            vertical = bool(height) if height is not None else False
+            x, y, width, height = r.x, r.y, r.width, r.height
+        else:
+            c1, c2 = color1, color2  # type: ignore[assignment]
+            if height is not None and not isinstance(height, bool):
+                # 7-arg form: x,y,w,h,c1,c2,vertical — vertical already bound
+                pass
+
+        if not self._sdl_surface or not c1 or not c2:
+            return
+        w, h = int(width), int(height)
+        if w <= 0 or h <= 0:
+            return
+        steps = (h if vertical else w)
+        for i in range(steps):
+            t = i / max(steps - 1, 1)
+            r = int(c1.red + (c2.red - c1.red) * t)  # type: ignore[union-attr]
+            g = int(c1.green + (c2.green - c1.green) * t)  # type: ignore[union-attr]
+            b = int(c1.blue + (c2.blue - c1.blue) * t)  # type: ignore[union-attr]
+            a = int(c1.alpha + (c2.alpha - c1.alpha) * t)  # type: ignore[union-attr]
+            if vertical:
+                rect = sdl2.SDL_Rect(int(x), int(y) + i, w, 1)
+            else:
+                rect = sdl2.SDL_Rect(int(x) + i, int(y), 1, h)
+            color = sdl2.SDL_MapRGBA(
+                self._sdl_surface.format, r, g, b, a
+            )
+            sdl2.SDL_FillRect(self._sdl_surface, rect, color)
+        self._cached_texture = None
+
     def blur(self) -> None:
         """Ruby ``Bitmap#blur`` — apply a blur effect. No-op for now."""
         pass
@@ -270,25 +423,57 @@ class Bitmap:
             return
         color = font._data.get("color") or Color(255, 255, 255, 255)
         sdl_color = sdl2.SDL_Color(int(color.red), int(color.green), int(color.blue), int(color.alpha))
-        # Render text (with outline if enabled)
-        if font._data.get("outline"):
-            out_color = font._data.get("out_color") or Color(0, 0, 0, 128)
-            oc = sdl2.SDL_Color(int(out_color.red), int(out_color.green), int(out_color.blue), int(out_color.alpha))
-            surf = sdlttf.TTF_RenderUTF8_Blended(ttf, text.encode("utf-8"), sdl_color)
-        else:
-            surf = sdlttf.TTF_RenderUTF8_Blended(ttf, text.encode("utf-8"), sdl_color)
-        if not surf:
+        surf_ptr = sdlttf.TTF_RenderUTF8_Blended(ttf, text.encode("utf-8"), sdl_color)
+        if not surf_ptr:
             return
-        surf = surf.contents
-        # Blit the text surface onto this bitmap at the aligned position
+        surf = surf_ptr.contents
+        # RGSS3 shrinks text horizontally when wider than rect.width (down to 60%)
+        draw_w = int(surf.w)
+        draw_h = int(surf.h)
+        if rect.width > 0 and draw_w > rect.width:
+            draw_w = max(int(surf.w * 0.6), int(rect.width))
         tx = rect.x
         if align == 1:
-            tx = rect.x + (rect.width - surf.w) // 2
+            tx = rect.x + (rect.width - draw_w) // 2
         elif align == 2:
-            tx = rect.x + rect.width - surf.w
-        ty = rect.y + (rect.height - surf.h) // 2
-        dst = sdl2.SDL_Rect(int(tx), int(ty), int(surf.w), int(surf.h))
-        sdl2.SDL_BlitSurface(surf, None, self._sdl_surface, dst)
+            tx = rect.x + rect.width - draw_w
+        ty = rect.y + (rect.height - draw_h) // 2
+
+        def _blit_text_surf(s_ptr: Any, dx: int, dy: int) -> None:
+            s = s_ptr.contents
+            dst = sdl2.SDL_Rect(int(dx), int(dy), int(draw_w), int(draw_h))
+            if draw_w != s.w:
+                sdl2.SDL_BlitScaled(s, None, self._sdl_surface, dst)
+            else:
+                sdl2.SDL_BlitSurface(s, None, self._sdl_surface, dst)
+
+        # Render outline (4-neighbor 1px offset) if enabled
+        if font._data.get("outline"):
+            out_color = font._data.get("out_color") or Color(0, 0, 0, 128)
+            oc = sdl2.SDL_Color(
+                int(out_color.red),
+                int(out_color.green),
+                int(out_color.blue),
+                int(out_color.alpha),
+            )
+            out_ptr = sdlttf.TTF_RenderUTF8_Blended(ttf, text.encode("utf-8"), oc)
+            if out_ptr:
+                sdl2.SDL_SetSurfaceAlphaMod(out_ptr.contents, int(out_color.alpha))
+                for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                    _blit_text_surf(out_ptr, tx + ox, ty + oy)
+                sdl2.SDL_FreeSurface(out_ptr.contents)
+
+        # Render drop shadow if enabled
+        if font._data.get("shadow"):
+            sh_color = sdl2.SDL_Color(0, 0, 0, 128)
+            sh_ptr = sdlttf.TTF_RenderUTF8_Blended(ttf, text.encode("utf-8"), sh_color)
+            if sh_ptr:
+                sdl2.SDL_SetSurfaceAlphaMod(sh_ptr.contents, 128)
+                _blit_text_surf(sh_ptr, tx + 1, ty + 1)
+                sdl2.SDL_FreeSurface(sh_ptr.contents)
+
+        sdl2.SDL_SetSurfaceAlphaMod(surf, int(color.alpha))
+        _blit_text_surf(surf_ptr, tx, ty)
         sdl2.SDL_FreeSurface(surf)
         self._cached_texture = None
 
@@ -300,7 +485,7 @@ class Bitmap:
         if ttf is None:
             return Rect(0, 0, 0, 0)
         w, h = sdlttf.c_int(0), sdlttf.c_int(0)
-        sdlttf.TTF_SizeUTF8(ttf, text.encode("utf-8"), sdl2.byref(w), sdl2.byref(h))
+        sdlttf.TTF_SizeUTF8(ttf, text.encode("utf-8"), _byref(w), _byref(h))
         return Rect(0, 0, int(w.value), int(h.value))
 
     def clear_rect(self, x: Rect | int, y: int = 0, width: int = 0, height: int = 0) -> None:
@@ -312,14 +497,40 @@ class Bitmap:
 
     def get_pixel(self, x: int, y: int) -> Color:
         """Get the color at (x, y)."""
-        return Color(0, 0, 0, 0)
+        import ctypes
+
+        surf = self._sdl_surface
+        if not surf:
+            return Color(0, 0, 0, 0)
+        ix, iy = int(x), int(y)
+        if ix < 0 or iy < 0 or ix >= surf.w or iy >= surf.h:
+            return Color(0, 0, 0, 0)
+        fmt = surf.format.contents
+        bpp = fmt.BytesPerPixel
+        addr = surf.pixels + iy * surf.pitch + ix * bpp
+        pixel = int.from_bytes(ctypes.string_at(addr, bpp), "little")
+        r, g, b, a = (
+            ctypes.c_uint8(),
+            ctypes.c_uint8(),
+            ctypes.c_uint8(),
+            ctypes.c_uint8(),
+        )
+        sdl2.SDL_GetRGBA(
+            pixel,
+            surf.format,
+            _byref(r),
+            _byref(g),
+            _byref(b),
+            _byref(a),
+        )
+        return Color(r.value, g.value, b.value, a.value)
 
     def set_pixel(self, x: int, y: int, color: Color) -> None:
         """Set the pixel at (x, y) to *color*."""
         self.fill_rect(int(x), int(y), 1, 1, color)
 
 
-class Renderable(metaclass=RubyClassMeta):
+class Renderable(RubyObject, metaclass=RubyClassMeta):
     """Base class for all renderable objects (Sprite, Plane, Window).
 
     On creation, registers itself in ``_state._elements``. Subclasses
@@ -358,25 +569,38 @@ class Renderable(metaclass=RubyClassMeta):
         try:
             return _make_callable(object.__getattribute__(self, "_" + name))
         except AttributeError:
-            raise AttributeError(name)
+            pass
+        from engine.ruby.metaprogramming import _remap_bang_is
+
+        return _remap_bang_is(self, name)
 
     def __setattr__(self, name: str, value: Any) -> None:
         """Route non-underscore names to ``_`` prefix; underscore as-is.
 
-        If a ``set_<name>`` method exists (from a Ruby ``def name=`` setter),
-        call it instead — Ruby setter semantics.
+        If a ``set_<name>`` method exists (from a Ruby ``def name=`` setter or
+        ``alias _foo= bar=``), call it instead — Ruby setter semantics.
         """
-        if name.startswith("_"):
-            object.__setattr__(self, name, value)
-        else:
-            setter = "set_" + name
-            # Check if set_ method exists on the type (not instance).
-            # Use type(self).__dict__ to avoid triggering __getattr__.
+        if name.startswith("cls_"):
+            cls = self if isinstance(self, type) else type(self)
+            for klass in cls.__mro__:
+                if name in klass.__dict__:
+                    setattr(klass, name, value)
+                    return
+            setattr(cls, name, value)
+            return
+        if not name.startswith("__"):
             cls = type(self)
             for klass in cls.__mro__:
+                if name in klass.__dict__ and isinstance(klass.__dict__[name], property):
+                    object.__setattr__(self, name, value)
+                    return
+                setter = "set_" + name
                 if setter in klass.__dict__:
                     getattr(self, setter)(value)
                     return
+        if name.startswith("_"):
+            object.__setattr__(self, name, value)
+        else:
             object.__setattr__(self, "_" + name, value)
 
     def dispose(self) -> None:
@@ -385,7 +609,28 @@ class Renderable(metaclass=RubyClassMeta):
         if self in _state._elements:
             _state._elements.remove(self)
 
-    def disposed_is(self) -> bool:
+    # Explicit set_ methods for the standard RGSS attributes. Scripts override
+    # ``def x=``/``def y=``/etc. and call ``super``; without these, ``super().set_x(n)``
+    # fails because the engine uses __setattr__ (not set_ methods) for assignment.
+    def set_x(self, value: Any) -> None:
+        object.__setattr__(self, "_x", value)
+
+    def set_y(self, value: Any) -> None:
+        object.__setattr__(self, "_y", value)
+
+    def set_z(self, value: Any) -> None:
+        object.__setattr__(self, "_z", value)
+
+    def set_ox(self, value: Any) -> None:
+        object.__setattr__(self, "_ox", value)
+
+    def set_oy(self, value: Any) -> None:
+        object.__setattr__(self, "_oy", value)
+
+    def set_visible(self, value: Any) -> None:
+        object.__setattr__(self, "_visible", value)
+
+    def disposed(self) -> bool:
         """Ruby ``disposed?`` — True if this element has been disposed."""
         return self._disposed
 
@@ -396,6 +641,10 @@ class Renderable(metaclass=RubyClassMeta):
     def render(self, renderer: Any) -> None:
         """Draw this element. Override in subclasses."""
         pass
+
+    def __call__(self, *a: Any, **k: Any) -> "Renderable":
+        """Return self so transpiled attribute reads returning a Renderable work."""
+        return self
 
 
 class Sprite(Renderable):
@@ -416,6 +665,17 @@ class Sprite(Renderable):
         self.angle = 0
         self.zoom_x = 1.0
         self.zoom_y = 1.0
+        # RGSS Sprite attributes (helpfile gc_sprite.html) not yet set above.
+        self.color = Color(0, 0, 0, 0)
+        self.tone = Tone(0, 0, 0, 0)
+        self.blend_type = 0
+        self.mirror = False
+        self.wave_amp = 0
+        self.wave_length = 180
+        self.wave_speed = 360
+        self.wave_phase = 0.0
+        self.bush_depth = 0
+        self.bush_opacity = 128
 
     def __setattr__(self, name: str, value: Any) -> None:
         """When bitmap is set, auto-update src_rect to full bitmap if zero."""
@@ -432,6 +692,47 @@ class Sprite(Renderable):
         """Per-frame update — no-op for plain sprites."""
         pass
 
+    # Explicit set_ methods for Sprite attributes so subclass ``super`` calls
+    # (``def angle=; super; end``) resolve. Sprite.__setattr__ handles the
+    # bitmap auto-src_rect side effect, so set_bitmap routes through it.
+    def set_opacity(self, value: Any) -> None:
+        object.__setattr__(self, "_opacity", value)
+
+    def set_angle(self, value: Any) -> None:
+        object.__setattr__(self, "_angle", value)
+
+    def set_zoom_x(self, value: Any) -> None:
+        object.__setattr__(self, "_zoom_x", value)
+
+    def set_zoom_y(self, value: Any) -> None:
+        object.__setattr__(self, "_zoom_y", value)
+
+    def set_color(self, value: Any) -> None:
+        object.__setattr__(self, "_color", value)
+
+    def set_tone(self, value: Any) -> None:
+        object.__setattr__(self, "_tone", value)
+
+    def set_blend_type(self, value: Any) -> None:
+        object.__setattr__(self, "_blend_type", value)
+
+    def set_mirror(self, value: Any) -> None:
+        object.__setattr__(self, "_mirror", value)
+
+    def set_bitmap(self, value: Any) -> None:
+        object.__setattr__(self, "_bitmap", value)
+        # Auto-update src_rect to full bitmap if zero (matches __setattr__).
+        if value is not None:
+            try:
+                sr = self._src_rect
+                if sr.width == 0 or sr.height == 0:
+                    self._src_rect = Rect(0, 0, value.width(), value.height())
+            except AttributeError:
+                pass
+
+    def set_src_rect(self, value: Any) -> None:
+        object.__setattr__(self, "_src_rect", value)
+
     def width(self) -> int:
         """Ruby ``Sprite#width`` — equivalent to ``src_rect.width``."""
         return self._src_rect.width
@@ -442,10 +743,23 @@ class Sprite(Renderable):
 
     def render(self, renderer: Any) -> None:
         """Render the sprite's bitmap (if visible) to the renderer."""
-        if not self._bitmap or not self._visible:
+        if not self._bitmap or not self._visible or self._bitmap.disposed():
+            return
+        op = int(self._opacity) if self._opacity is not None else 255
+        if op <= 0:
             return
 
         texture = self._bitmap.get_texture(renderer)
+        if not texture:
+            return
+
+        sdl2.SDL_SetTextureAlphaMod(texture.tx, max(0, min(255, op)))
+        blend = (
+            sdl2.SDL_BLENDMODE_ADD
+            if self._blend_type == 1
+            else sdl2.SDL_BLENDMODE_BLEND
+        )
+        sdl2.SDL_SetTextureBlendMode(texture.tx, blend)
 
         # Apply viewport offset if assigned
         vp = self._viewport
@@ -455,11 +769,13 @@ class Sprite(Renderable):
         # If src_rect is zeroed, use the full bitmap dimensions
         sw = self._src_rect.width if self._src_rect.width > 0 else self._bitmap.width()
         sh = self._src_rect.height if self._src_rect.height > 0 else self._bitmap.height()
+        if sw <= 0 or sh <= 0:
+            return
 
         src_sdl_rect = (int(self._src_rect.x), int(self._src_rect.y), int(sw), int(sh))
         dst_sdl_rect = (
-            int(self._x + vx - self._ox),
-            int(self._y + vy - self._oy),
+            int(self._x + vx - self._ox * self._zoom_x),
+            int(self._y + vy - self._oy * self._zoom_y),
             int(sw * self._zoom_x),
             int(sh * self._zoom_y),
         )
@@ -472,18 +788,174 @@ class Sprite(Renderable):
 
 
 class Plane(Renderable):
-    """A tiling plane — repeats a bitmap to fill the viewport. (Stub.)"""
+    """A tiling plane — repeats a bitmap to fill the viewport."""
 
     bitmap: Bitmap | None
 
     def __init__(self, viewport: Viewport | None = None) -> None:
         super().__init__(viewport)
         self.bitmap = None
+        self.zoom_x = 1.0
+        self.zoom_y = 1.0
+        self.opacity = 255
+        self.blend_type = 0
+        self.color = Color(0, 0, 0, 0)
+        self.tone = Tone(0, 0, 0, 0)
 
-    @stub_log
     def render(self, renderer: Any) -> None:
-        # TODO: Tiled rendering
-        pass
+        if not self._bitmap or not self._visible or self._bitmap.disposed():
+            return
+        op = int(self._opacity) if self._opacity is not None else 255
+        if op <= 0:
+            return
+        bw = self._bitmap.width()
+        bh = self._bitmap.height()
+        if bw <= 0 or bh <= 0:
+            return
+        tw = max(1, int(bw * self._zoom_x))
+        th = max(1, int(bh * self._zoom_y))
+        texture = self._bitmap.get_texture(renderer)
+        if not texture:
+            return
+
+        sdl2.SDL_SetTextureAlphaMod(texture.tx, max(0, min(255, op)))
+        blend = (
+            sdl2.SDL_BLENDMODE_ADD
+            if self._blend_type == 1
+            else sdl2.SDL_BLENDMODE_BLEND
+        )
+        sdl2.SDL_SetTextureBlendMode(texture.tx, blend)
+
+        vp = self._viewport
+        if vp:
+            rx, ry, rw, rh = int(vp._rect.x), int(vp._rect.y), int(vp._rect.width), int(vp._rect.height)
+        else:
+            from .graphics import Graphics
+            rx, ry, rw, rh = 0, 0, Graphics.width(), Graphics.height()
+
+        ox = int(self._ox) % tw
+        oy = int(self._oy) % th
+        start_x = rx - ox
+        start_y = ry - oy
+
+        y = start_y
+        while y < ry + rh:
+            x = start_x
+            while x < rx + rw:
+                renderer.copy(texture, dstrect=(x, y, tw, th))
+                x += tw
+            y += th
+
+
+class Tilemap(Renderable):
+    """A tilemap: renders map tiles from a tileset. (Stub — no rendering.)
+
+    RGSS3 ``Tilemap`` (helpfile ``gc_tilemap.html``). Holds the map data,
+    tileset bitmaps, and flags, and scrolls via ``ox``/``oy``. Rendering is
+    not implemented — the map won't draw, but attribute access and
+    ``update``/``dispose`` work so scripts don't crash.
+    """
+
+    def __init__(self, viewport: Viewport | None = None) -> None:
+        super().__init__(viewport)
+        # 9 tileset bitmap slots (A1, A2, A3, A4, A5, B, C, D, E).
+        # ``@tilemap.bitmaps[i] = x`` routes through ``_aset``, which needs a
+        # real list to auto-extend.
+        from ..ruby.array import Array
+        self._bitmaps = Array([None] * 9)
+        self._map_data = None
+        self._flash_data = None
+        self._flags = None
+
+    def render(self, renderer: Any) -> None:
+        if not self._visible or self._disposed or self._map_data is None:
+            return
+        md = self._map_data
+        mw, mh = md.xsize, md.ysize
+        if mw <= 0 or mh <= 0:
+            return
+
+        vp = self._viewport
+        vx = int(vp._rect.x - vp._ox) if vp else 0
+        vy = int(vp._rect.y - vp._oy) if vp else 0
+        ox = int(self._ox)
+        oy = int(self._oy)
+
+        from .graphics import Graphics
+
+        sw, sh = Graphics.width(), Graphics.height()
+        start_tx = max(0, ox // 32)
+        end_tx = min(mw, (ox + sw) // 32 + 2)
+        start_ty = max(0, oy // 32)
+        end_ty = min(mh, (oy + sh) // 32 + 2)
+
+        bitmaps = self._bitmaps
+        for z in (0, 1, 2):
+            for ty in range(start_ty, end_ty):
+                dy = vy + ty * 32 - oy
+                for tx in range(start_tx, end_tx):
+                    tid = md[tx, ty, z]
+                    if tid <= 0:
+                        continue
+                    dx = vx + tx * 32 - ox
+                    sheet_idx, sx, sy = self._resolve_tile_src(tid)
+                    if sheet_idx < 0 or sheet_idx >= len(bitmaps):
+                        continue
+                    bmp = bitmaps[sheet_idx]
+                    if bmp is None or bmp.disposed():
+                        continue
+                    tex = bmp.get_texture(renderer)
+                    if not tex:
+                        continue
+                    sdl2.SDL_SetTextureAlphaMod(tex.tx, 255)
+                    sdl2.SDL_SetTextureBlendMode(tex.tx, sdl2.SDL_BLENDMODE_BLEND)
+                    renderer.copy(
+                        tex,
+                        srcrect=(sx, sy, 32, 32),
+                        dstrect=(dx, dy, 32, 32),
+                    )
+
+    @staticmethod
+    def _resolve_tile_src(tid: int) -> tuple[int, int, int]:
+        """Map an RGSS3 tile ID to ``(bitmap_index, src_x, src_y)``."""
+        if 1 <= tid < 1024:
+            # B, C, D, E sheets (indices 5..8)
+            sheet = 5 + tid // 256
+            sx = (tid // 128 % 2 * 8 + tid % 8) * 32
+            sy = (tid % 256 // 8 % 16) * 32
+            return (sheet, sx, sy)
+        if 1536 <= tid < 1664:
+            # A5 sheet (index 4)
+            sub = tid - 1536
+            return (4, (sub % 8) * 32, (sub // 8) * 32)
+        if tid >= 2048:
+            kind = (tid - 2048) // 48
+            if kind < 16:
+                # A1 sheet (index 0)
+                col = (kind // 2) % 4 * 2 + (kind % 2)
+                row = (kind // 8) * 2
+                return (0, col * 64 + 16, row * 96 + 48)
+            if kind < 48:
+                # A2 sheet (index 1): 8x4 blocks of 64x96
+                k = kind - 16
+                bx = (k % 8) * 64
+                by = (k // 8) * 96
+                return (1, bx + 16, by + 48)
+            if kind < 80:
+                # A3 sheet (index 2): 8x4 blocks of 64x64
+                k = kind - 48
+                bx = (k % 8) * 64
+                by = (k // 8) * 64
+                return (2, bx + 16, by + 16)
+            if kind < 128:
+                # A4 sheet (index 3): 8x6 blocks (even rows 64x96, odd rows 64x64)
+                k = kind - 80
+                col = k % 8
+                row = k // 8
+                bx = col * 64
+                by = (row // 2) * 160 + (96 if row % 2 else 0)
+                return (3, bx + 16, by + (48 if row % 2 == 0 else 16))
+        return (-1, 0, 0)
 
 
 class Window(Renderable):
@@ -504,6 +976,7 @@ class Window(Renderable):
         self.y = y
         self.width = width
         self.height = height
+        self.z = 100
         self._index = -1
         self.cursor_rect = Rect(0, 0, 0, 0)
         self.active = True
@@ -514,14 +987,22 @@ class Window(Renderable):
         self.back_opacity = 200
         self.contents_opacity = 255
         self.tone = Tone(0, 0, 0, 0)
-        self._handler = {}
-        self._list = []
+        from ..ruby.array import Array
+        from ..ruby.hash import Hash
+
+        if "_handler" not in self.__dict__:
+            self._handler = Hash()
+        if "_list" not in self.__dict__:
+            self._list = Array()
         self.arrows_visible = True
         self.pause = False
 
     def render(self, renderer: Any) -> None:
         """Render the window: windowskin background + contents bitmap."""
         if not self._visible:
+            return
+        openness = max(0, min(255, int(self._openness)))
+        if openness <= 0:
             return
 
         # Apply viewport offset if assigned
@@ -533,15 +1014,26 @@ class Window(Renderable):
         wy = int(self._y + vy)
         ww = int(self._width)
         wh = int(self._height)
+        if ww <= 0 or wh <= 0:
+            return
+
+        open_h = (wh * openness) // 255
+        open_y = wy + (wh - open_h) // 2
 
         # Draw window background from windowskin (if available)
-        if self._windowskin and self._opacity > 0:
-            self._render_background(renderer, wx, wy, ww, wh)
+        if self._windowskin and self._opacity > 0 and open_h > 0:
+            self._render_background(renderer, wx, open_y, ww, open_h)
 
-        # Draw contents bitmap
+        if openness < 255:
+            return
+
+        # Draw contents bitmap (only when completely open)
         if self._contents and self._contents_opacity > 0:
             texture = self._contents.get_texture(renderer)
             if texture:
+                sdl2.SDL_SetTextureAlphaMod(
+                    texture.tx, max(0, min(255, int(self._contents_opacity)))
+                )
                 pad = int(self._padding)
                 cx = wx + pad
                 cy = wy + pad
@@ -549,6 +1041,7 @@ class Window(Renderable):
                 ch = max(0, wh - pad - int(self._padding_bottom))
                 renderer.copy(
                     texture,
+                    srcrect=(int(self._ox), int(self._oy), cw, ch),
                     dstrect=(cx, cy, cw, ch),
                 )
 
@@ -834,7 +1327,7 @@ class Window(Renderable):
         rect._y = int(index) * self.item_height()
         return rect
 
-    def handle_is(self, *args: Any) -> bool:
+    def handle(self, *args: Any) -> bool:
         """Ruby ``Window_Selectable#handle?``."""
         return False
 

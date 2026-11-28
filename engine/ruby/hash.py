@@ -4,10 +4,12 @@ Ruby Hash returns ``nil`` (``None``) for missing keys by default, not
 ``KeyError``. Many scripts depend on this (``h[:maybe_missing] != nil``).
 
 Ruby predicate methods (``key?``, ``empty?``, etc.) are suffixed ``_is`` by
-the transpiler (``?`` → ``_is``) and implemented here."""
+the transpiler (``?`` → ``_is``); ``__getattr__`` remaps ``foo_is`` → ``foo``
+so the base method (e.g. ``key``) is found without a separate ``_is`` def."""
 
 from __future__ import annotations
 
+from collections import UserString
 from collections.abc import Callable
 from typing import Any
 
@@ -51,6 +53,16 @@ class Hash(dict):
             return value
         return None
 
+    def __getattr__(self, name: str) -> Any:
+        """Remap ``foo_is``/``foo_bang`` → ``foo`` (Ruby ``?``/``!`` suffixes)."""
+        from engine.ruby.metaprogramming import _remap_bang_is
+
+        return _remap_bang_is(self, name)
+
+    def __call__(self, *a: Any, **k: Any) -> "Hash":
+        """Return self so transpiled ``obj.hash_attr()`` returns the live Hash."""
+        return self
+
     def clear(self) -> "Hash":
         """Remove all entries. Returns self (Ruby idiom)."""
         super().clear()
@@ -81,29 +93,162 @@ class Hash(dict):
         """Ruby ``Hash#to_a`` — returns an Array of ``[key, value]`` pairs."""
         return Array([Array([k, v]) for k, v in self.items()])
 
-    # --- predicates (Ruby ``?`` methods → ``_is`` suffix) ---
+    def invert(self) -> "Hash":
+        """Ruby ``Hash#invert`` — return a new Hash with values mapped to keys."""
+        h = Hash()
+        for k, v in self.items():
+            h[v] = k
+        return h
 
-    def key_is(self, key: Any) -> bool:
+    def merge(self, other: Any) -> "Hash":
+        """Ruby ``Hash#merge`` — return a new Hash combining self and *other*."""
+        h = self.dup()
+        if isinstance(other, dict):
+            h.update(other)
+        return h
+
+    def merge_bang(self, other: Any) -> "Hash":
+        """Ruby ``Hash#merge!`` / ``update`` — merge *other* into self in place."""
+        if isinstance(other, dict):
+            self.update(other)
+        return self
+
+    def map(self, func: Callable[..., Any] | None = None) -> Array:
+        """Ruby ``Hash#map`` / ``collect`` — return Array of block results."""
+        from .functions import _ruby_truthy
+
+        if func is None:
+            return self.to_a()
+        result: list[Any] = []
+        try:
+            for k, v in list(self.items()):
+                try:
+                    try:
+                        val = func(k, v)
+                    except TypeError:
+                        val = func(Array([k, v]))
+                except NextFromBlock as e:
+                    val = e.value
+                result.append(val)
+        except BreakFromBlock as e:
+            return e.value
+        return Array(result)
+
+    def collect(self, func: Callable[..., Any] | None = None) -> Array:
+        """Alias for ``map``."""
+        return self.map(func)
+
+    def select(self, func: Callable[..., Any] | None = None) -> "Hash":
+        """Ruby ``Hash#select`` — return a new Hash of entries where block is truthy."""
+        from .functions import _ruby_truthy
+
+        h = Hash()
+        if func is None:
+            return h
+        try:
+            for k, v in list(self.items()):
+                try:
+                    try:
+                        keep = func(k, v)
+                    except TypeError:
+                        keep = func(Array([k, v]))
+                except NextFromBlock as e:
+                    keep = e.value
+                if _ruby_truthy(keep):
+                    h[k] = v
+        except BreakFromBlock as e:
+            return e.value
+        return h
+
+    def find_all(self, func: Callable[..., Any] | None = None) -> "Hash":
+        """Alias for ``select``."""
+        return self.select(func)
+
+    def reject(self, func: Callable[..., Any] | None = None) -> "Hash":
+        """Ruby ``Hash#reject`` — return a new Hash of entries where block is falsy."""
+        from .functions import _ruby_truthy
+
+        h = Hash()
+        if func is None:
+            return self.dup()
+        try:
+            for k, v in list(self.items()):
+                try:
+                    try:
+                        drop = func(k, v)
+                    except TypeError:
+                        drop = func(Array([k, v]))
+                except NextFromBlock as e:
+                    drop = e.value
+                if not _ruby_truthy(drop):
+                    h[k] = v
+        except BreakFromBlock as e:
+            return e.value
+        return h
+
+    def any(self, func: Callable[..., Any] | None = None) -> bool:
+        """Ruby ``Hash#any?`` — True if any entry exists or matches block."""
+        from .functions import _ruby_truthy
+
+        if func is None:
+            return len(self) > 0
+        for k, v in list(self.items()):
+            try:
+                try:
+                    val = func(k, v)
+                except TypeError:
+                    val = func(Array([k, v]))
+            except NextFromBlock as e:
+                val = e.value
+            except BreakFromBlock as e:
+                return bool(_ruby_truthy(e.value))
+            if _ruby_truthy(val):
+                return True
+        return False
+
+    def count(self, *args: Any) -> int:
+        """Ruby ``Hash#count`` — number of entries (or entries matching block/arg)."""
+        from .functions import _ruby_truthy
+
+        if not args:
+            return len(self)
+        if callable(args[0]):
+            func = args[0]
+            n = 0
+            for k, v in list(self.items()):
+                try:
+                    res = func(k, v)
+                except TypeError:
+                    res = func(Array([k, v]))
+                if _ruby_truthy(res):
+                    n += 1
+            return n
+        target = args[0]
+        return sum(1 for k, v in self.items() if [k, v] == list(target))
+
+    # --- predicates (Ruby ``?`` methods → remapped to base via __getattr__) ---
+
+    def key(self, key: Any) -> bool:
         """Ruby ``key?`` — True if *key* exists."""
         return key in self
 
-    def has_key_is(self, key: Any) -> bool:
+    def has_key(self, key: Any) -> bool:
         """Ruby ``has_key?`` — True if *key* exists."""
         return key in self
 
-    def include_is(self, key: Any) -> bool:
+    def include(self, key: Any) -> bool:
         """Ruby ``include?`` — True if *key* exists."""
         return key in self
 
-    def member_is(self, key: Any) -> bool:
+    def member(self, key: Any) -> bool:
         """Ruby ``member?`` — True if *key* exists."""
         return key in self
 
-    def empty_is(self) -> bool:
+    def empty(self) -> bool:
         """Ruby ``empty?`` — True if the hash has no entries."""
         return len(self) == 0
 
-    def has_value_is(self, value: Any) -> bool:
+    def has_value(self, value: Any) -> bool:
         """Ruby ``has_value?`` — True if *value* is among the values."""
         return value in self.values()
 
@@ -127,8 +272,8 @@ class Hash(dict):
         """Ruby ``concat`` — merge another hash into self. Returns self."""
         if isinstance(other, dict):
             self.update(other)
-        elif isinstance(other, str):
-            return str(self) + other  # type: ignore[return-value]
+        elif isinstance(other, (str, UserString)):
+            return str(self) + str(other)  # type: ignore[return-value]
         return self
 
     # --- iteration (with break/next support) ---

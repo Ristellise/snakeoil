@@ -13,9 +13,12 @@ overloaded to match Ruby semantics."""
 
 from __future__ import annotations
 
+import functools
 import inspect
 from collections.abc import Callable
 from typing import Any
+
+from engine.ruby.functions import _ruby_truthy
 
 
 def _invoke_block(func: Callable[..., Any], i: int) -> Any:
@@ -73,6 +76,16 @@ class Array(list):
         # Contents already populated in __new__; suppress list.__init__.
         pass
 
+    def __getattr__(self, name: str) -> Any:
+        """Remap ``foo_is``/``foo_bang`` → ``foo`` (Ruby ``?``/``!`` suffixes)."""
+        from engine.ruby.metaprogramming import _remap_bang_is
+
+        return _remap_bang_is(self, name)
+
+    def __call__(self, *a: Any, **k: Any) -> "Array":
+        """Return self so transpiled ``obj.arr_attr()`` returns the live Array."""
+        return self
+
     def __hash__(self) -> int:
         """Ruby Arrays are hashable by value — hash as a tuple of contents."""
         return hash(tuple(self))
@@ -116,6 +129,10 @@ class Array(list):
     def dup(self) -> "Array":
         """Ruby ``Array#dup`` — shallow copy."""
         return Array(self)
+
+    def to_a(self) -> "Array":
+        """Ruby ``Array#to_a`` — returns self."""
+        return self
 
     def clone(self) -> "Array":
         """Ruby ``Array#clone`` — shallow copy (same as dup)."""
@@ -176,6 +193,14 @@ class Array(list):
 
     # --- set operators (Ruby semantics: ordered, deduplicated) ---
 
+    def __add__(self, other: list) -> "Array":
+        """Ruby ``Array#+`` — concatenate self and other into a new Array.
+
+        Preserves duplicates (unlike ``|``). Does not modify self. ``other``
+        must be array-like (Ruby requires it to respond to ``to_ary``).
+        """
+        return Array(list(self) + list(other))
+
     def __and__(self, other: list | set) -> "Array":
         """Ruby ``Array#&`` — intersection, order of self, no duplicates."""
         seen: set = set()
@@ -228,11 +253,39 @@ class Array(list):
 
     # --- predicates ---
 
-    def include_is(self, item: Any) -> bool:
+    def include(self, item: Any) -> bool:
         """Ruby ``include?`` — membership test."""
         return item in self
 
-    def empty_is(self) -> bool:
+    def index(self, val: Any = None, block: Any = None) -> int | None:
+        """Ruby ``index`` — position of first matching element, or nil.
+
+        With a value: returns the position of the first element ``==`` val.
+        If *val* is a compiled regex, tests each element with ``regex === elem``
+        (Ruby's ``===`` on Regexp does a match search).
+        With a block: returns the position of the first element where the
+        block returns truthy.
+        Returns ``None`` if no match is found.
+        """
+        import re as _re
+        from .functions import RubyRegexp
+
+        if block is not None and val is None:
+            for i, elem in enumerate(self):
+                if _ruby_truthy(block(elem)):
+                    return i
+            return None
+        if isinstance(val, (_re.Pattern, RubyRegexp)):
+            for i, elem in enumerate(self):
+                if val.search(str(elem)):
+                    return i
+            return None
+        try:
+            return list.index(self, val)
+        except ValueError:
+            return None
+
+    def empty(self) -> bool:
         """Ruby ``empty?`` — True if the array has no elements."""
         return len(self) == 0
 
@@ -323,23 +376,6 @@ class Array(list):
                 break
         return self
 
-    def reject_bang(self, block: Any = None) -> "Array | None":
-        """Ruby ``Array#reject!`` — delete elements for which block returns true.
-
-        Returns self if any elements were deleted, nil if none were deleted.
-        """
-        if block is None:
-            return None
-        changed = False
-        i = 0
-        while i < len(self):
-            if block(self[i]):
-                del self[i]
-                changed = True
-            else:
-                i += 1
-        return self if changed else None
-
     def delete_if(self, block: Any = None) -> "Array":
         """Ruby ``Array#delete_if`` — like reject! but always returns self."""
         if block is None:
@@ -364,23 +400,6 @@ class Array(list):
                 i += 1
         return self
 
-    def select_bang(self, block: Any = None) -> "Array | None":
-        """Ruby ``Array#select!`` — keep elements for which block returns true.
-
-        Returns self if any elements were deleted, nil if none were deleted.
-        """
-        if block is None:
-            return None
-        changed = False
-        i = 0
-        while i < len(self):
-            if not block(self[i]):
-                del self[i]
-                changed = True
-            else:
-                i += 1
-        return self if changed else None
-
     # --- Enumerable methods (Array includes Enumerable in Ruby) ---
 
     def each(self, block: Any = None) -> "Array":
@@ -400,9 +419,20 @@ class Array(list):
 
     def map(self, block: Any = None) -> "Array":
         """Ruby ``Array#map`` / ``collect`` — return new array of block results."""
+        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+
         if block is None:
             return self
-        return Array([block(item) for item in list(self)])
+        result: list[Any] = []
+        for item in list(self):
+            try:
+                val = block(item)
+            except NextFromBlock as e:
+                val = e.value
+            except BreakFromBlock as e:
+                return e.value
+            result.append(val)
+        return Array(result)
 
     def collect(self, block: Any = None) -> "Array":
         """Alias for ``map``."""
@@ -410,9 +440,21 @@ class Array(list):
 
     def select(self, block: Any = None) -> "Array":
         """Ruby ``Array#select`` / ``find_all`` — elements where block is truthy."""
+        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+
         if block is None:
             return self
-        return Array([item for item in list(self) if block(item)])
+        result: list[Any] = []
+        for item in list(self):
+            try:
+                val = block(item)
+            except NextFromBlock as e:
+                val = e.value
+            except BreakFromBlock as e:
+                return e.value
+            if _ruby_truthy(val):
+                result.append(item)
+        return Array(result)
 
     def find_all(self, block: Any = None) -> "Array":
         """Alias for ``select``."""
@@ -420,16 +462,46 @@ class Array(list):
 
     def reject(self, block: Any = None) -> "Array":
         """Ruby ``Array#reject`` — elements where block is falsy."""
+        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+
         if block is None:
             return self
-        return Array([item for item in list(self) if not block(item)])
+        result: list[Any] = []
+        for item in list(self):
+            try:
+                val = block(item)
+            except NextFromBlock as e:
+                val = e.value
+            except BreakFromBlock as e:
+                return e.value
+            if not _ruby_truthy(val):
+                result.append(item)
+        return Array(result)
+
+    def reject_bang(self, block: Any = None) -> "Array | None":
+        """Ruby ``Array#reject!`` — remove elements in place where block is truthy."""
+        if block is None:
+            return None
+        kept = self.reject(block)
+        if len(kept) == len(self):
+            return None
+        self[:] = kept
+        return self
 
     def find(self, block: Any = None) -> Any:
         """Ruby ``Array#find`` / ``detect`` — first element where block is truthy."""
+        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+
         if block is None:
             return None
         for item in list(self):
-            if block(item):
+            try:
+                val = block(item)
+            except NextFromBlock as e:
+                val = e.value
+            except BreakFromBlock as e:
+                return e.value
+            if _ruby_truthy(val):
                 return item
         return None
 
@@ -437,30 +509,54 @@ class Array(list):
         """Alias for ``find``."""
         return self.find(block)
 
-    def any_is(self, block: Any = None) -> bool:
+    def any(self, block: Any = None) -> bool:
         """Ruby ``Array#any?`` — true if any element is truthy or block returns true."""
+        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+
         if block is None:
-            return any(item for item in list(self))
+            return any(_ruby_truthy(item) for item in list(self))
         for item in list(self):
-            if block(item):
+            try:
+                val = block(item)
+            except NextFromBlock as e:
+                val = e.value
+            except BreakFromBlock as e:
+                return bool(_ruby_truthy(e.value))
+            if _ruby_truthy(val):
                 return True
         return False
 
-    def all_is(self, block: Any = None) -> bool:
+    def all(self, block: Any = None) -> bool:
         """Ruby ``Array#all?`` — true if all elements are truthy or block returns true."""
+        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+
         if block is None:
-            return all(item for item in list(self))
+            return all(_ruby_truthy(item) for item in list(self))
         for item in list(self):
-            if not block(item):
+            try:
+                val = block(item)
+            except NextFromBlock as e:
+                val = e.value
+            except BreakFromBlock as e:
+                return bool(_ruby_truthy(e.value))
+            if not _ruby_truthy(val):
                 return False
         return True
 
-    def none_is(self, block: Any = None) -> bool:
+    def none(self, block: Any = None) -> bool:
         """Ruby ``Array#none?`` — true if no element is truthy or block returns true."""
+        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+
         if block is None:
-            return not any(item for item in list(self))
+            return not any(_ruby_truthy(item) for item in list(self))
         for item in list(self):
-            if block(item):
+            try:
+                val = block(item)
+            except NextFromBlock as e:
+                val = e.value
+            except BreakFromBlock as e:
+                return bool(_ruby_truthy(e.value))
+            if _ruby_truthy(val):
                 return False
         return True
 
@@ -527,6 +623,25 @@ class Array(list):
                 false_items.append(item)
         return Array([Array(true_items), Array(false_items)])
 
+    def sort(self, block: Any = None) -> "Array":
+        """Ruby ``Array#sort`` — return a new array sorted with ``<=>`` or block.
+
+        Without a block, sorts using each element's ``<=>`` (Python's natural
+        ordering). With a block ``{|a, b| ...}``, the block returns -1/0/1.
+        Returns a new Array; self is unchanged (use ``sort!`` for in-place).
+        """
+        if block is None:
+            return Array(sorted(list(self)))
+        return Array(sorted(list(self), key=functools.cmp_to_key(block)))
+
+    def sort_bang(self, block: Any = None) -> "Array":
+        """Ruby ``Array#sort!`` — sort self in place with ``<=>`` or block, return self."""
+        if block is None:
+            list.sort(self)
+        else:
+            list.sort(self, key=functools.cmp_to_key(block))
+        return self
+
     def sort_by(self, block: Any = None) -> "Array":
         """Ruby ``Array#sort_by`` — sort by block result."""
         if block is None:
@@ -566,11 +681,6 @@ class Array(list):
         """Ruby ``Array#reverse`` — return a new reversed array."""
         return Array(reversed(list(self)))
 
-    def reverse_is(self) -> "Array":
-        """Ruby ``Array#reverse!`` — reverse in place, return self."""
-        list.reverse(self)
-        return self
-
     def reverse_each(self, block: Any = None) -> "Array":
         """Ruby ``Array#reverse_each`` — iterate in reverse."""
         from engine.core.block_iter import NextFromBlock, BreakFromBlock
@@ -602,3 +712,276 @@ class Array(list):
     def collect_concat(self, block: Any = None) -> "Array":
         """Alias for ``flat_map``."""
         return self.flat_map(block)
+
+    def sum(self, init: Any = 0, block: Any = None) -> Any:
+        """Ruby ``Array#sum`` — sum of elements (or block results) plus *init*."""
+        if callable(init) and block is None:
+            block = init
+            init = 0
+        acc = init
+        for x in self:
+            val = block(x) if block is not None else x
+            acc = acc + val
+        return acc
+
+    def uniq(self, block: Any = None) -> "Array":
+        """Ruby ``Array#uniq`` — return a new array removing duplicate elements."""
+        result = Array()
+        seen: set[Any] = set()
+        seen_unhashable: list[Any] = []
+        for item in self:
+            key = block(item) if block is not None else item
+            try:
+                if key not in seen:
+                    seen.add(key)
+                    result.append(item)
+            except TypeError:
+                if key not in seen_unhashable:
+                    seen_unhashable.append(key)
+                    result.append(item)
+        return result
+
+    def uniq_bang(self, block: Any = None) -> "Array | None":
+        """Ruby ``Array#uniq!`` — remove duplicates in place; return self or nil."""
+        deduped = self.uniq(block)
+        if len(deduped) == len(self):
+            return None
+        self[:] = deduped
+        return self
+
+    def map_bang(self, block: Any = None) -> "Array":
+        """Ruby ``Array#map!`` / ``collect!`` — replace elements in place."""
+        if block is None:
+            return self
+        self[:] = self.map(block)
+        return self
+
+    def collect_bang(self, block: Any = None) -> "Array":
+        """Alias for ``map_bang``."""
+        return self.map_bang(block)
+
+    def select_bang(self, block: Any = None) -> "Array | None":
+        """Ruby ``Array#select!`` — keep truthy elements in place; return self or nil."""
+        if block is None:
+            return None
+        kept = self.select(block)
+        if len(kept) == len(self):
+            return None
+        self[:] = kept
+        return self
+
+    def compact_bang(self) -> "Array | None":
+        """Ruby ``Array#compact!`` — remove nil elements in place; return self or nil."""
+        kept = self.compact()
+        if len(kept) == len(self):
+            return None
+        self[:] = kept
+        return self
+
+    def sort_by_bang(self, block: Any = None) -> "Array":
+        """Ruby ``Array#sort_by!`` — sort in place by block result."""
+        self[:] = self.sort_by(block)
+        return self
+
+    def flatten_bang(self, depth: int | None = None) -> "Array | None":
+        """Ruby ``Array#flatten!`` — flatten in place; return self or nil."""
+        flat = self.flatten(depth)
+        if flat == self and all(not isinstance(x, list) for x in self):
+            return None
+        self[:] = flat
+        return self
+
+    def join(self, sep: Any = "") -> Any:
+        """Ruby ``Array#join(sep="")`` — join elements into a RubyString."""
+        from .string import RubyString
+
+        s = str(sep) if sep is not None else ""
+        parts: list[str] = []
+        for x in self:
+            if x is None:
+                parts.append("")
+            elif isinstance(x, Array):
+                parts.append(str(x.join(sep)))
+            elif isinstance(x, list):
+                parts.append(str(Array(x).join(sep)))
+            else:
+                parts.append(str(x))
+        return RubyString(s.join(parts))
+
+    def concat(self, other: Any) -> "Array":
+        """Ruby ``Array#concat`` — append elements of *other* to self."""
+        if other is not None:
+            self.extend(other)
+        return self
+
+    def max_by(self, block: Any = None) -> Any:
+        """Ruby ``Enumerable#max_by`` — element with maximum block value."""
+        if not self:
+            return None
+        if block is None:
+            return max(self)
+        return max(self, key=block)
+
+    def min_by(self, block: Any = None) -> Any:
+        """Ruby ``Enumerable#min_by`` — element with minimum block value."""
+        if not self:
+            return None
+        if block is None:
+            return min(self)
+        return min(self, key=block)
+
+    def rindex(self, val: Any = None, block: Any = None) -> int | None:
+        """Ruby ``Array#rindex`` — index of last matching element, or nil."""
+        if block is not None and val is None:
+            for i in range(len(self) - 1, -1, -1):
+                if _ruby_truthy(block(self[i])):
+                    return i
+            return None
+        for i in range(len(self) - 1, -1, -1):
+            if self[i] == val:
+                return i
+        return None
+
+    def rotate(self, count: int = 1) -> "Array":
+        """Ruby ``Array#rotate(count=1)`` — new array rotated so index *count* is first."""
+        if not self:
+            return Array()
+        n = int(count) % len(self)
+        return Array(self[n:] + self[:n])
+
+    def rotate_bang(self, count: int = 1) -> "Array":
+        """Ruby ``Array#rotate!`` — rotate in place."""
+        if self:
+            self[:] = self.rotate(count)
+        return self
+
+    def sample(self, n: int | None = None) -> Any:
+        """Ruby ``Array#sample`` / ``choice`` — random element(s)."""
+        import random
+
+        if not self:
+            return None if n is None else Array()
+        if n is None:
+            return random.choice(self)
+        k = min(max(0, int(n)), len(self))
+        return Array(random.sample(list(self), k))
+
+    def choice(self) -> Any:
+        """Ruby 1.8 ``Array#choice`` — alias for ``sample``."""
+        return self.sample()
+
+    def shuffle(self) -> "Array":
+        """Ruby ``Array#shuffle`` — return a new randomly-ordered Array."""
+        import random
+
+        copy = list(self)
+        random.shuffle(copy)
+        return Array(copy)
+
+    def shuffle_bang(self) -> "Array":
+        """Ruby ``Array#shuffle!`` — shuffle in place."""
+        import random
+
+        random.shuffle(self)
+        return self
+
+    def combination(self, n: int, block: Any = None) -> "Array":
+        """Ruby ``Array#combination(n)`` — combinations of length *n*."""
+        import itertools
+
+        combos = Array([Array(c) for c in itertools.combinations(list(self), int(n))])
+        if block is not None:
+            for c in combos:
+                block(c)
+            return self
+        return combos
+
+    def fill(self, *args: Any) -> "Array":
+        """Ruby ``Array#fill`` — fill array elements with a value or block."""
+        if not args:
+            return self
+        if callable(args[-1]):
+            block = args[-1]
+            pos_args = args[:-1]
+            start = int(pos_args[0]) if len(pos_args) >= 1 and pos_args[0] is not None else 0
+            if start < 0:
+                start = max(0, len(self) + start)
+            length = int(pos_args[1]) if len(pos_args) >= 2 and pos_args[1] is not None else len(self) - start
+            for i in range(start, start + length):
+                while len(self) <= i:
+                    self.append(None)
+                self[i] = block(i)
+            return self
+        val = args[0]
+        if len(args) == 1:
+            for i in range(len(self)):
+                self[i] = val
+        elif len(args) == 2:
+            if isinstance(args[1], range):
+                for i in args[1]:
+                    while len(self) <= i:
+                        self.append(None)
+                    self[i] = val
+            else:
+                start = int(args[1]) if args[1] is not None else 0
+                if start < 0:
+                    start = max(0, len(self) + start)
+                for i in range(start, len(self)):
+                    self[i] = val
+        elif len(args) >= 3:
+            start = int(args[1]) if args[1] is not None else 0
+            if start < 0:
+                start = max(0, len(self) + start)
+            length = int(args[2]) if args[2] is not None else 0
+            for i in range(start, start + length):
+                while len(self) <= i:
+                    self.append(None)
+                self[i] = val
+        return self
+
+    def each_slice(self, n: int, block: Any = None) -> "Array":
+        """Ruby ``Enumerable#each_slice(n)`` — iterate in slices of size *n*."""
+        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+
+        step = max(1, int(n))
+        slices = Array([Array(self[i : i + step]) for i in range(0, len(self), step)])
+        if block is not None:
+            for s in slices:
+                try:
+                    block(s)
+                except NextFromBlock:
+                    continue
+                except BreakFromBlock:
+                    break
+            return None  # type: ignore[return-value]
+        return slices
+
+    def transpose(self) -> "Array":
+        """Ruby ``Array#transpose`` — transpose a 2D array."""
+        if not self:
+            return Array()
+        return Array([Array(col) for col in zip(*self)])
+
+    def product(self, *others: Any, block: Any = None) -> "Array":
+        """Ruby ``Array#product(*others)`` — cartesian product."""
+        import itertools
+
+        if others and callable(others[-1]) and block is None:
+            block = others[-1]
+            others = others[:-1]
+        prod = Array([Array(p) for p in itertools.product(list(self), *others)])
+        if block is not None:
+            for p in prod:
+                block(p)
+            return self
+        return prod
+
+    def pack(self, template: Any) -> Any:
+        """Ruby ``Array#pack(template)`` — pack elements into a binary RubyString."""
+        from .string import RubyString, _ruby_template_to_struct
+
+        fmt = _ruby_template_to_struct(str(template), len(self))
+        import struct
+
+        raw = struct.pack(fmt, *[int(x) if isinstance(x, (int, float)) else x for x in self])
+        return RubyString(raw.decode("latin1"))

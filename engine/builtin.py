@@ -9,8 +9,14 @@ from __future__ import annotations
 from typing import Any, overload
 
 
+_callable_class_cache: dict[type, type] = {}
+
+
 def _make_callable(value: Any) -> Any:
-    """Wrap a non-callable value so ``value()`` returns *value*."""
+    """Wrap a non-callable value so ``value()`` returns *value*.
+
+    Wrapper class is cached per type (see ``engine.core.font._make_callable``).
+    """
     if callable(value):
         return value
     if value is None:
@@ -18,8 +24,15 @@ def _make_callable(value: Any) -> Any:
     if isinstance(value, bool):
         return lambda *a, _v=value, **k: _v
     base = type(value)
+    cls = _callable_class_cache.get(base)
+    if cls is None:
+        try:
+            cls = type("_C", (base,), {"__call__": lambda self, *a, **k: self})
+            _callable_class_cache[base] = cls
+        except (TypeError, ValueError):
+            return lambda *a, _v=value, **k: _v
     try:
-        return type("_C", (base,), {"__call__": lambda self, *a, **k: value})(value)
+        return cls(value)
     except (TypeError, ValueError):
         return lambda *a, _v=value, **k: _v
 
@@ -31,6 +44,18 @@ class _AttrMixin:
     a callable wrapper so transpiled ``obj.attr()`` works. Internal code uses
     the ``_`` prefix directly.
     """
+
+    def __call__(self, *a: Any, **k: Any) -> Any:
+        """Return self so transpiled ``sprite.src_rect()`` returns the live object."""
+        return self
+
+    def clone(self) -> Any:
+        """Ruby ``clone`` — return a copy of this Rect/Color/Tone."""
+        return type(self)(self)
+
+    def dup(self) -> Any:
+        """Ruby ``dup`` — alias for ``clone``."""
+        return type(self)(self)
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
@@ -95,36 +120,47 @@ class Color(_AttrMixin):
 
     def __init__(
         self,
-        red: float = 255,
-        green: float = 255,
-        blue: float = 255,
-        alpha: float = 255,
-    ) -> None:
-        self.set(red, green, blue, alpha)
-
-    def set(
-        self,
-        red: Color | float,
-        green: float = 255,
+        red: Color | float | None = None,
+        green: float = 0,
         blue: float | None = None,
         alpha: float | None = None,
     ) -> None:
-        """Set from another Color, a Marshal RubyObject, or explicit r, g, b, a."""
-        if isinstance(red, Color):
+        if red is None:
+            self.red = 0.0
+            self.green = 0.0
+            self.blue = 0.0
+            self.alpha = 0.0
+        else:
+            self.set(red, green, blue, alpha)
+
+    def set(
+        self,
+        red: Color | float | None = None,
+        green: float = 0,
+        blue: float | None = None,
+        alpha: float | None = None,
+    ) -> None:
+        """Set from another Color, a Marshal RubyObject, or explicit r, g, b[, a]."""
+        if red is None:
+            self.red = 0.0
+            self.green = 0.0
+            self.blue = 0.0
+            self.alpha = 0.0
+        elif isinstance(red, Color):
             self.red = red._red
             self.green = red._green
             self.blue = red._blue
             self.alpha = red._alpha
         elif hasattr(red, "attributes"):  # Marshal-loaded RubyObject
             attrs = red.attributes
-            self.red = float(attrs.get("@red", 255))
-            self.green = float(attrs.get("@green", 255))
-            self.blue = float(attrs.get("@blue", 255))
-            self.alpha = float(attrs.get("@alpha", 255))
+            self.red = float(attrs.get("@red", 0))
+            self.green = float(attrs.get("@green", 0))
+            self.blue = float(attrs.get("@blue", 0))
+            self.alpha = float(attrs.get("@alpha", 0))
         else:
             self.red = float(red)
             self.green = float(green)
-            self.blue = float(blue if blue is not None else 255)
+            self.blue = float(blue if blue is not None else 0)
             self.alpha = float(alpha if alpha is not None else 255)
 
     def __repr__(self) -> str:
@@ -204,7 +240,7 @@ class Table:
             return self.data[self._flat_index(key)]
         return self.data[key]
 
-    def __call__(self) -> "Table":
+    def __call__(self, *a: Any, **k: Any) -> "Table":
         """Return self — makes ``Table`` callable so ``_make_callable`` passes
         it through unchanged (transpiled code calls ``obj.data()``)."""
         return self

@@ -11,19 +11,15 @@ from collections.abc import Callable
 from typing import Any
 
 import os
+from io import BytesIO
 
 from rubymarshal import classes as _marshal_classes
 from rubymarshal.reader import load as _marshal_load
 
-# Candidate directories to search for data files (``.rvdata2``/``.rxdata``).
-# The engine tries the filename as-is, then each prefix.
+# Candidate directories to search for loose data files (development fallback).
 _DATA_SEARCH_PATHS: list[str] = [
     "",
-    "unpacked_game/",
-    "unpacked_game/Data/",
     "Data/",
-    "../",
-    "../Data/",
 ]
 
 
@@ -42,11 +38,11 @@ class _RubyMethodMixin:
     These methods work on any wrapped value type (int, float, str, etc.).
     """
 
-    def zero_is(self) -> bool:
+    def zero(self) -> bool:
         """Ruby ``Numeric#zero?``."""
         return self == 0
 
-    def nil_is(self) -> bool:
+    def nil(self) -> bool:
         """Ruby ``Object#nil?``."""
         return False
 
@@ -86,21 +82,24 @@ class _RubyMethodMixin:
         """Ruby ``Object#class``."""
         return type(self).__bases__[0] if type(self).__name__ == "_C" else type(self)
 
-    def is_a_is(self, cls: type) -> bool:
+    def is_a(self, cls: type) -> bool:
         """Ruby ``Object#is_a?``."""
         return isinstance(self, cls)
 
-    def kind_of_is(self, cls: type) -> bool:
+    def kind_of(self, cls: type) -> bool:
         """Ruby ``Object#kind_of?``."""
         return isinstance(self, cls)
 
-    def instance_of_is(self, cls: type) -> bool:
+    def instance_of(self, cls: type) -> bool:
         """Ruby ``Object#instance_of?``."""
         return type(self) is cls
 
-    def respond_to_is(self, name: str) -> bool:
+    def respond_to(self, name: str) -> bool:
         """Ruby ``Object#respond_to?``."""
         return hasattr(self, name)
+
+
+_callable_class_cache: dict[type, type] = {}
 
 
 def _make_callable(value: Any) -> Any:
@@ -110,8 +109,16 @@ def _make_callable(value: Any) -> Any:
     (``==``, ``+``, ``[]``, ``len()``, etc.) work unchanged. Falls back to a
     proxy for types that can't be subclassed (``NoneType``, ``bool``).
     Adds Ruby methods (``zero?``, ``to_i``, ``to_s``, etc.) via mixin.
+
+    The wrapper class is cached per type — creating a new class via
+    ``type()`` on every call is extremely expensive.
     """
     if callable(value):
+        from engine.ruby.metaprogramming import _RubyMethod
+        import types
+
+        if isinstance(value, (_RubyMethod, types.FunctionType, types.MethodType)):
+            return lambda *a, _v=value, **k: _v
         return value
     base = type(value)
     # NoneType and bool can't be subclassed — use proxies.
@@ -119,12 +126,19 @@ def _make_callable(value: Any) -> Any:
         return _CallableNone
     if base is bool:
         return _CallableBool(value)
+    cls = _callable_class_cache.get(base)
+    if cls is None:
+        try:
+            cls = type(
+                "_C",
+                (base, _RubyMethodMixin),
+                {"__call__": lambda self, *a, **k: self},
+            )
+            _callable_class_cache[base] = cls
+        except (TypeError, ValueError):
+            return _CallableNone if value is None else value
     try:
-        return type(
-            "_C",
-            (base, _RubyMethodMixin),
-            {"__call__": lambda self, *a, **k: self},
-        )(value)
+        return cls(value)
     except (TypeError, ValueError):
         return _CallableNone if value is None else value
 
@@ -143,10 +157,15 @@ class _CallableNoneType:
     __str__ = lambda self: "None"
     __call__ = lambda self, *a, **k: self
 
-    def zero_is(self) -> bool:
+    def __getattr__(self, name: str) -> Any:
+        from engine.ruby.metaprogramming import _remap_bang_is
+
+        return _remap_bang_is(self, name)
+
+    def zero(self) -> bool:
         return False
 
-    def nil_is(self) -> bool:
+    def nil(self) -> bool:
         return True
 
     def to_i(self) -> int:
@@ -167,16 +186,16 @@ class _CallableNoneType:
     def class_(self) -> type:
         return type(None)
 
-    def is_a_is(self, cls: type) -> bool:
+    def is_a(self, cls: type) -> bool:
         return cls is type(None)
 
-    def kind_of_is(self, cls: type) -> bool:
+    def kind_of(self, cls: type) -> bool:
         return cls is type(None)
 
-    def instance_of_is(self, cls: type) -> bool:
+    def instance_of(self, cls: type) -> bool:
         return cls is type(None)
 
-    def respond_to_is(self, name: str) -> bool:
+    def respond_to(self, name: str) -> bool:
         return False
 
 
@@ -198,6 +217,11 @@ class _CallableBool:
     def __call__(self, *a: Any, **k: Any) -> "_CallableBool":
         return self
 
+    def __getattr__(self, name: str) -> Any:
+        from engine.ruby.metaprogramming import _remap_bang_is
+
+        return _remap_bang_is(self, name)
+
     def __bool__(self) -> bool:
         return self._value
 
@@ -207,10 +231,10 @@ class _CallableBool:
     def __ne__(self, other: Any) -> bool:
         return self._value != other
 
-    def zero_is(self) -> bool:
+    def zero(self) -> bool:
         return not self._value
 
-    def nil_is(self) -> bool:
+    def nil(self) -> bool:
         return False
 
     def to_i(self) -> int:
@@ -222,16 +246,16 @@ class _CallableBool:
     def inspect(self) -> str:
         return repr(self._value)
 
-    def is_a_is(self, cls: type) -> bool:
+    def is_a(self, cls: type) -> bool:
         return cls is bool
 
-    def kind_of_is(self, cls: type) -> bool:
+    def kind_of(self, cls: type) -> bool:
         return cls is bool
 
-    def instance_of_is(self, cls: type) -> bool:
+    def instance_of(self, cls: type) -> bool:
         return cls is bool
 
-    def respond_to_is(self, name: str) -> bool:
+    def respond_to(self, name: str) -> bool:
         return hasattr(self, name)
 
     def __hash__(self) -> int:
@@ -297,6 +321,11 @@ def _ruby_object_getattr(self: Any, name: str) -> Any:
 
                     bound = types.MethodType(method, self)
                     return bound
+    # Fallback: remap foo_is/foo_bang → foo (Ruby ?/! suffixes).
+    if name.endswith("_is") and len(name) > 3:
+        return _ruby_object_getattr(self, name[:-3])
+    if name.endswith("_bang") and len(name) > 5:
+        return _ruby_object_getattr(self, name[:-5])
     # Ruby returns nil for missing instance vars
     return _CallableNone
 
@@ -313,7 +342,7 @@ if _orig_getattr is None:
 
 
 def _resolve_data_path(filename: str) -> str | None:
-    """Search candidate directories for *filename*. Return the first match."""
+    """Search loose-file directories for *filename*. Return the first match."""
     name = str(filename)
     for prefix in _DATA_SEARCH_PATHS:
         candidate = os.path.join(prefix, name) if prefix else name
@@ -343,6 +372,13 @@ def _rubyfy(obj: Any) -> Any:
             return RubyString(raw.decode("utf-8"))
         except (UnicodeDecodeError, AttributeError):
             return RubyString(str(raw))
+    # rubymarshal returns raw ``bytes`` for some strings (no encoding
+    # wrapper, e.g. empty/event-name fields); treat them as Ruby strings.
+    if isinstance(obj, (bytes, bytearray)):
+        try:
+            return RubyString(bytes(obj).decode("utf-8"))
+        except UnicodeDecodeError:
+            return RubyString(bytes(obj).decode("latin-1"))
     if isinstance(obj, list) and not isinstance(obj, Array):
         return Array(_rubyfy(x) for x in obj)
     if isinstance(obj, dict) and not isinstance(obj, Hash):
@@ -351,11 +387,37 @@ def _rubyfy(obj: Any) -> Any:
         return RubyString(obj)
     # UserDef: reconstruct known classes (Table, Color, Tone, Rect)
     if isinstance(obj, _marshal_classes.UserDef):
+        from engine.builtin import Color, Rect, Tone
+
         name = obj.__dict__.get("ruby_class_name", "")
+        raw_data = getattr(obj, "_private_data", b"")
         if name == "Table":
-            return _load_table(obj._private_data)
-    # RubyObject: rubyfy all attribute values in place
+            return _load_table(raw_data)
+        if name == "Tone" and len(raw_data) >= 32:
+            r, g, b, gray = struct.unpack_from("<4d", raw_data, 0)
+            return Tone(r, g, b, gray)
+        if name == "Color" and len(raw_data) >= 32:
+            r, g, b, a = struct.unpack_from("<4d", raw_data, 0)
+            return Color(r, g, b, a)
+        if name == "Rect" and len(raw_data) >= 16:
+            x, y, w, h = struct.unpack_from("<4i", raw_data, 0)
+            return Rect(x, y, w, h)
+    # RubyObject: reconstruct into a real engine class if registered (e.g.
+    # ``ruby_class_name == "RPG::Weapon"`` → ``RPG__Weapon`` instance), so
+    # ``isinstance``/``class_()``/reopened methods work. Unknown names fall
+    # through to the in-place rubyfy path.
     if isinstance(obj, _marshal_classes.RubyObject):
+        from . import rpg as _rpg_data
+        ruby_name = obj.__dict__.get("ruby_class_name", "")
+        cls = _rpg_data.RUBY_CLASS_REGISTRY.get(ruby_name)
+        if cls is not None:
+            inst = cls.__new__(cls)  # skip __init__ — marshal has real values
+            attrs = obj.__dict__.get("attributes", {})
+            for k, v in attrs.items():
+                # @name -> self._name (transpiler ivar convention)
+                setattr(inst, "_" + k.lstrip("@"), _rubyfy(v))
+            return inst
+        # Unknown RubyObject: rubyfy all attribute values in place
         attrs = obj.__dict__.get("attributes", {})
         for k in list(attrs):
             attrs[k] = _rubyfy(attrs[k])
@@ -380,18 +442,57 @@ def _load_table(data: bytes) -> Any:
     return table
 
 
+# In-memory save store for runtime save_data / load_data calls.
+_saved_data: dict[str, Any] = {}
+
+
+def save_data(obj: Any, filename: str) -> None:
+    """Ruby ``save_data(obj, filename)`` — save *obj* for *filename*."""
+    import copy
+
+    key = str(filename).replace("\\", "/")
+    _saved_data[key] = copy.deepcopy(obj)
+
+
 def load_data(filename: str) -> Any:
-    """Ruby ``load_data`` — load a Ruby Marshal file. Returns ``None`` on failure."""
-    path = _resolve_data_path(filename)
-    if path is None:
-        print(f"Failed to load data {filename}: file not found")
-        return None
-    try:
-        with open(path, "rb") as f:
-            return _rubyfy(_marshal_load(f))
-    except Exception as e:
-        print(f"Failed to load data {filename}: {e}")
-        return None
+    """Ruby ``load_data`` — load a Ruby Marshal file. Returns ``None`` on failure.
+
+    Tries in-memory ``save_data`` store first, then the RGSS3A archive, then
+    loose files on disk.
+    """
+    name = str(filename).replace("\\", "/")
+    if name in _saved_data:
+        import copy
+
+        return copy.deepcopy(_saved_data[name])
+    from . import archive
+
+    # Try archive — names are stored as "Data/Actors.rvdata2".
+    # Scripts may pass "Data/Actors.rvdata2" or just "Actors.rvdata2".
+    archive_names = [name]
+    if not name.startswith("Data/"):
+        archive_names.append("Data/" + name)
+    for aname in archive_names:
+        raw = archive.read(aname)
+        if raw is not None:
+            try:
+                return _rubyfy(_marshal_load(BytesIO(raw)))
+            except Exception as e:
+                print(f"Failed to load data {filename}: {e}")
+                return None
+
+    # Fallback: loose file on disk.
+    path = _resolve_data_path(name)
+    if path is not None:
+        try:
+            with open(path, "rb") as f:
+                return _rubyfy(_marshal_load(f))
+        except Exception as e:
+            print(f"Failed to load data {filename}: {e}")
+            return None
+
+    print(f"Failed to load data {filename}: file not found")
+    return None
 
 
 def msgbox(msg: Any) -> None:
@@ -404,22 +505,89 @@ def msgbox_p(*args: Any) -> None:
     print(f"MSGBOX_P: {args}")
 
 
+def save_crash_state(path: str = "crash_state.bin") -> str | None:
+    """Serialize live ``$game_*`` objects via ``Marshal.dump`` for crash inspection/reload."""
+    from engine.ruby import Marshal, g
+    from engine.ruby.hash import Hash
+
+    state = Hash()
+    for key in (
+        "game_system",
+        "game_timer",
+        "game_message",
+        "game_switches",
+        "game_variables",
+        "game_self_switches",
+        "game_actors",
+        "game_party",
+        "game_troop",
+        "game_map",
+        "game_player",
+        "savec",
+    ):
+        val = getattr(g, key, None)
+        if val is not None:
+            state[key] = val
+    if not state:
+        return None
+    try:
+        with open(path, "wb") as f:
+            Marshal.dump(state, f)
+        return path
+    except Exception:
+        return None
+
+
+def load_crash_state(path: str, namespace: dict) -> bool:
+    """Restore ``$game_*`` objects from a ``crash_state.bin`` Marshal file."""
+    from engine.ruby import Marshal, g
+
+    if not os.path.isfile(path):
+        return False
+    with open(path, "rb") as f:
+        state = Marshal.load(f, namespace=namespace)
+    if isinstance(state, dict):
+        for k, v in state.items():
+            setattr(g, str(k), v)
+        return True
+    return False
+
+
 def rgss_main(func: Callable[[], Any]) -> None:
     """Ruby ``rgss_main`` — run the game's main block.
 
-    On error, logs the full traceback to ``crash.log`` and exits the process
-    with code 1 (a real crash, not a silent swallow). On normal completion,
-    also exits — the game loop lives inside *func*, not in ``main()``.
+    On error, captures a crash bundle:
+    1. Screenshot of the last frame drawn (``crash_frame.png``)
+    2. Deterministic TAS input replay script (``crash_repro.txt``)
+    3. Serialized Marshal game-state snapshot (``crash_state.bin``)
+    4. Full stack trace + per-frame locals + game context (``crash.log``)
     """
     from .. import crash_log
+    from ..core.graphics import Graphics
+    from ..core.input import Input
 
     try:
         func()
     except SystemExit:
         raise
     except Exception as e:
-        crash_log.log_exception("rgss_main", e)
-        print(f"\n*** RGSS Main error: {e} ***\nSee crash.log for details.")
+        shot_path = Graphics.save_crash_screenshot("crash_frame.png")
+        repro_path = Input.export_tas_script("crash_repro.txt")
+        state_path = save_crash_state("crash_state.bin")
+        crash_log.log_exception(
+            "rgss_main",
+            e,
+            screenshot_path=shot_path,
+            repro_path=repro_path,
+            state_path=state_path,
+        )
+        print(
+            f"\n*** RGSS Main error: {e} ***\n"
+            f"  - Stack trace & locals: crash.log\n"
+            f"  - Last frame screenshot: {shot_path}\n"
+            f"  - Deterministic TAS repro: {repro_path}\n"
+            f"  - Game state snapshot: {state_path}"
+        )
         raise SystemExit(1) from e
     # Game ended normally — exit cleanly.
     raise SystemExit(0)

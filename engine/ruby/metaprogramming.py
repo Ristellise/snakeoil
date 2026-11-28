@@ -12,6 +12,26 @@ import sys
 from typing import Any
 
 
+def _remap_bang_is(obj: Any, name: str) -> Any:
+    """Remap ``foo_is``/``foo_bang`` → ``foo`` attribute lookup.
+
+    Returns the base attribute if found. Raises :class:`AttributeError` if
+    *name* doesn't have a ``_is``/``_bang`` suffix or the base name isn't
+    found.
+
+    Call this from ``__getattr__`` as a last-resort fallback so Ruby
+    ``foo?``/``foo!`` (transpiled to ``foo_is``/``foo_bang``) resolve to the
+    base method ``foo`` without needing a separate ``_is``/``_bang`` def.
+    """
+    if name.endswith("_is") and len(name) > 3:
+        base = name[:-3]
+    elif name.endswith("_bang") and len(name) > 5:
+        base = name[:-5]
+    else:
+        raise AttributeError(name)
+    return object.__getattribute__(obj, base)
+
+
 def _reopen_class(new_cls: type, base_cls: type) -> type:
     """Reopen a class in-place, matching Ruby semantics.
 
@@ -58,6 +78,35 @@ def _reopen_class(new_cls: type, base_cls: type) -> type:
                     except ValueError:
                         # Empty cell
                         pass
+            # Propagate new methods/attrs onto base_cls, but do not let an
+            # auto-generated attr_writer ``set_<name>`` clobber a real Ruby
+            # ``def set_<name>`` method already on base_cls.
+            if (
+                k.startswith("set_")
+                and getattr(v, "_is_attr_setter", False)
+                and hasattr(base_cls, k)
+                and not getattr(getattr(base_cls, k), "_is_attr_setter", False)
+            ):
+                continue
+            if (
+                isinstance(v, _classmethod)
+                and v._instance_fn is None
+                and k in base_cls.__dict__
+                and not isinstance(base_cls.__dict__[k], _classmethod)
+            ):
+                v._instance_fn = base_cls.__dict__[k]
+            # If both base_cls and new_cls have a nested class/module with the
+            # same name (e.g. ``module SUI; module GALLERY`` reopened across
+            # scripts 314 and 315), merge the nested class in place instead of
+            # overwriting the earlier opening.
+            if (
+                isinstance(v, type)
+                and k in base_cls.__dict__
+                and isinstance(base_cls.__dict__[k], type)
+                and getattr(base_cls.__dict__[k], "__name__", None) == v.__name__
+            ):
+                _reopen_class(v, base_cls.__dict__[k])
+                continue
             setattr(base_cls, k, v)
         # Propagate included modules: add any new base classes from new_cls
         # to base_cls (e.g. from `include Module` in the reopened class).
@@ -82,54 +131,289 @@ def _reopen_class(new_cls: type, base_cls: type) -> type:
 
 
 class _classmethod(classmethod):
-    """A ``classmethod`` that is also directly callable.
+    """A ``classmethod`` that is also directly callable and preserves same-named
+    instance methods.
 
-    Ruby ``def self.m`` defines a class method that can be called bare at class
-    body level (e.g. ``RESULT = helper(5)``). Python ``classmethod`` objects are
-    NOT directly callable, so this adds ``__call__`` that invokes ``__func__``
-    with a namespace built from the caller's locals (the class body) as ``cls``.
-    Normal calls via ``ClassName.method()`` use the descriptor protocol and are
-    unaffected.
+    In Ruby, ``def foo`` (instance method) and ``def self.foo`` (singleton/class
+    method) live in separate method tables and can coexist on the same class
+    (e.g. ``Scene_CgGallery#start`` vs ``Scene_CgGallery.start``). In Python
+    they share the class namespace. Passing the prior instance method via
+    ``@_classmethod(locals().get('foo'))`` stores it on ``_instance_fn`` and
+    dispatches to it when accessed on an instance (``instance is not None``),
+    while class-level access (``instance is None``) dispatches to the
+    classmethod.
     """
+
+    def __init__(self, func: Any = None, *, prior: Any = None) -> None:
+        if func is not None:
+            super().__init__(func)
+        self._instance_fn = prior
+
+    def __new__(cls, func: Any = None, *, prior: Any = None) -> Any:
+        if func is None:
+            def _decorator(real_func: Any) -> "_classmethod":
+                inst = super(_classmethod, cls).__new__(cls, real_func)
+                inst.__init__(real_func, prior=prior)
+                return inst
+
+            return _decorator
+        inst = super().__new__(cls, func)
+        return inst
+
+    def __get__(self, instance: Any, owner: type | None = None) -> Any:
+        if instance is not None:
+            if self._instance_fn is not None:
+                return self._instance_fn.__get__(instance, owner)
+            # Search superclass MRO for an instance method of the same name
+            if owner is not None:
+                fname = self.__func__.__name__
+                for base in owner.__mro__[1:]:
+                    if fname in base.__dict__:
+                        attr = base.__dict__[fname]
+                        if not isinstance(attr, (_classmethod, classmethod)):
+                            return attr.__get__(instance, owner)
+        return super().__get__(instance, owner)
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         caller_locals = sys._getframe(1).f_locals
         cls = type("_cls", (object,), dict(caller_locals))
-        return self.__func__(cls, *args, **kwargs)
+        res = self.__func__(cls, *args, **kwargs)
+        for k, v in list(vars(cls).items()):
+            if not k.startswith("__") and k not in caller_locals:
+                caller_locals[k] = v
+        return res
 
 
-# Ruby core modules that scripts may `include` or reference. These are no-op
-# placeholders: `include` is a no-op in this engine, so the module's methods
-# aren't actually mixed in. Defining the names just prevents NameError.
 class Enumerable:
-    """Placeholder for Ruby ``Enumerable`` module (no-op)."""
+    """Ruby ``Enumerable`` mixin — delegates collection methods to ``Array`` via ``self.each``."""
+
+    def _to_array(self) -> Any:
+        from engine.core.block_iter import BreakFromBlock, NextFromBlock
+        from .array import Array
+
+        acc: list[Any] = []
+
+        def _collect(*items: Any) -> None:
+            acc.append(items[0] if len(items) == 1 else Array(items))
+
+        try:
+            self.each(_collect)  # type: ignore[attr-defined]
+        except BreakFromBlock:
+            pass
+        except NextFromBlock:
+            pass
+        return Array(acc)
+
+    def to_a(self) -> Any:
+        return self._to_array()
+
+    entries = to_a
+
+    def map(self, block: Any = None) -> Any:
+        return self._to_array().map(block)
+
+    collect = map
+
+    def select(self, block: Any = None) -> Any:
+        return self._to_array().select(block)
+
+    find_all = select
+
+    def reject(self, block: Any = None) -> Any:
+        return self._to_array().reject(block)
+
+    def find(self, *args: Any) -> Any:
+        block = args[-1] if args and _is_block(args[-1]) else None
+        res = self._to_array().find(block)
+        if res is None and len(args) >= 2 and _is_block(args[0]):
+            return args[0]()
+        return res
+
+    detect = find
+
+    def any_is(self, block: Any = None) -> bool:
+        return self._to_array().any_is(block)
+
+    any = any_is
+
+    def all_is(self, block: Any = None) -> bool:
+        return self._to_array().all_is(block)
+
+    all = all_is
+
+    def none_is(self, block: Any = None) -> bool:
+        return self._to_array().none_is(block)
+
+    none = none_is
+
+    def one_is(self, block: Any = None) -> bool:
+        return self._to_array().one_is(block)
+
+    one = one_is
+
+    def include_is(self, val: Any) -> bool:
+        return self._to_array().include_is(val)
+
+    include = include_is
+    member_is = include_is
+    member = include_is
+
+    def count(self, *args: Any) -> int:
+        return self._to_array().count(*args)
+
+    def inject(self, *args: Any) -> Any:
+        return self._to_array().inject(*args)
+
+    reduce = inject
+
+    def min(self, block: Any = None) -> Any:
+        return self._to_array().min(block)
+
+    def max(self, block: Any = None) -> Any:
+        return self._to_array().max(block)
+
+    def min_by(self, block: Any = None) -> Any:
+        return self._to_array().min_by(block)
+
+    def max_by(self, block: Any = None) -> Any:
+        return self._to_array().max_by(block)
+
+    def sort(self, block: Any = None) -> Any:
+        return self._to_array().sort(block)
+
+    def sort_by(self, block: Any = None) -> Any:
+        return self._to_array().sort_by(block)
+
+    def first(self, *args: Any) -> Any:
+        return self._to_array().first(*args)
+
+    def take(self, n: int) -> Any:
+        return self._to_array().take(n)
+
+    def drop(self, n: int) -> Any:
+        return self._to_array().drop(n)
+
+    def each_with_index(self, block: Any = None) -> Any:
+        self._to_array().each_with_index(block)
+        return self
+
+    def flat_map(self, block: Any = None) -> Any:
+        return self._to_array().flat_map(block)
+
+    collect_concat = flat_map
+
+    def group_by(self, block: Any = None) -> Any:
+        return self._to_array().group_by(block)
+
+    def partition(self, block: Any = None) -> Any:
+        return self._to_array().partition(block)
+
+    def zip(self, *others: Any) -> Any:
+        return self._to_array().zip(*others)
 
 
 class Comparable:
-    """Placeholder for Ruby ``Comparable`` module (no-op)."""
+    """Ruby ``Comparable`` mixin — provides ``<``, ``<=``, ``==``, ``>=``, ``>``, ``between?`` via ``<=>``."""
+
+    def __lt__(self, other: Any) -> bool:
+        from .functions import _cmp
+
+        c = _cmp(self, other)
+        return c is not None and c < 0
+
+    def __le__(self, other: Any) -> bool:
+        from .functions import _cmp
+
+        c = _cmp(self, other)
+        return c is not None and c <= 0
+
+    def __gt__(self, other: Any) -> bool:
+        from .functions import _cmp
+
+        c = _cmp(self, other)
+        return c is not None and c > 0
+
+    def __ge__(self, other: Any) -> bool:
+        from .functions import _cmp
+
+        c = _cmp(self, other)
+        return c is not None and c >= 0
+
+    def __eq__(self, other: object) -> bool:
+        from .functions import _cmp
+
+        c = _cmp(self, other)
+        return c == 0
+
+    def between_is(self, low: Any, high: Any) -> bool:
+        return self >= low and self <= high
+
+    between = between_is
 
 
 class Kernel:
-    """Placeholder for Ruby ``Kernel`` module (no-op)."""
+    """Placeholder for Ruby ``Kernel`` module."""
+
+
+def _is_block(x: Any) -> bool:
+    """Return True if *x* is a block/proc callable (not a RubyString/RubyObject with ``__call__``)."""
+    import types
+
+    return isinstance(
+        x,
+        (
+            types.FunctionType,
+            types.MethodType,
+            types.BuiltinFunctionType,
+            _RubyMethod,
+        ),
+    )
+
+
+def _eval_in_context(code_or_block: Any, target: Any = None, depth: int = 2) -> Any:
+    """Shared implementation for string/block ``instance_eval``, ``class_eval``, ``module_eval``."""
+    import types
+
+    frame = sys._getframe(depth)
+    if target is None:
+        target = frame.f_locals.get("self")
+    if _is_block(code_or_block):
+        return code_or_block(target) if target is not None else code_or_block()
+    if not code_or_block:
+        return None
+    from engine.transpiler import SnakeOilTranspiler
+
+    py_code = SnakeOilTranspiler().compile_source(str(code_or_block).encode("utf-8"))
+    exec_globals = dict(frame.f_globals)
+    local_ns: dict[str, Any] = dict(frame.f_locals)
+    if target is not None:
+        local_ns["self"] = target
+    exec(py_code, exec_globals, local_ns)
+    if target is not None:
+        is_cls = isinstance(target, type)
+        for k, v in local_ns.items():
+            if k in frame.f_locals or k.startswith("__"):
+                continue
+            if isinstance(v, types.FunctionType):
+                setattr(target, k, _classmethod(v) if is_cls else types.MethodType(v, target))
+            else:
+                setattr(target, k, v)
+    return None
 
 
 def instance_eval(*args: Any, **kwargs: Any) -> Any:
-    """Ruby ``instance_eval`` — evaluates a block/string in the receiver's context.
-
-    For crash-free execution this is a no-op: the string form is used for
-    dynamic method definition (metaprogramming) which we can't safely transpile.
-    """
-    pass
+    """Ruby ``instance_eval`` — evaluates a string or block in the receiver's context."""
+    return _eval_in_context(args[0] if args else None, depth=2)
 
 
 def class_eval(*args: Any, **kwargs: Any) -> Any:
-    """Ruby ``class_eval`` — no-op stub (same rationale as ``instance_eval``)."""
-    pass
+    """Ruby ``class_eval`` — evaluates a string or block in the class's context."""
+    return _eval_in_context(args[0] if args else None, depth=2)
 
 
 def module_eval(*args: Any, **kwargs: Any) -> Any:
-    """Ruby ``module_eval`` — no-op stub (same rationale as ``instance_eval``)."""
-    pass
+    """Ruby ``module_eval`` — evaluates a string or block in the module's context."""
+    return _eval_in_context(args[0] if args else None, depth=2)
 
 
 def define_method(*args: Any, **kwargs: Any) -> Any:
@@ -164,6 +448,9 @@ class _RubyMethod:
     def to_proc(self) -> "_RubyMethod":
         return self
 
+    def __getitem__(self, *args: Any) -> Any:
+        return self._fn(*args)
+
     def __eq__(self, other: object) -> bool:
         if isinstance(other, _RubyMethod):
             return self._fn == other._fn
@@ -193,6 +480,18 @@ class RubyClassMeta(type):
     def __gt__(self, other: type) -> bool:
         return self is not other and issubclass(other, self)
 
+    def __getattr__(cls, name: str) -> Any:
+        """Remap ``foo_is``/``foo_bang`` → ``foo`` at class level."""
+        if name.startswith("cls_"):
+            return None
+        if name.endswith("_is") and len(name) > 3:
+            base = name[:-3]
+        elif name.endswith("_bang") and len(name) > 5:
+            base = name[:-5]
+        else:
+            raise AttributeError(name)
+        return type.__getattribute__(cls, base)
+
 
 class RubyObject(metaclass=RubyClassMeta):
     """Base class for all transpiled Ruby classes.
@@ -209,22 +508,41 @@ class RubyObject(metaclass=RubyClassMeta):
     def __setattr__(self, name: str, value: Any) -> None:
         """Route non-underscore names to ``_`` prefix; underscore as-is.
 
-        If a ``set_<name>`` method exists (from a Ruby ``def name=`` setter),
-        call it instead — Ruby setter semantics.
+        If a ``set_<name>`` method exists (from a Ruby ``def name=`` setter or
+        ``alias _foo= bar=``), call it instead — Ruby setter semantics.
         """
+        if name.startswith("cls_"):
+            cls = self if isinstance(self, type) else type(self)
+            for klass in cls.__mro__:
+                if name in klass.__dict__:
+                    setattr(klass, name, value)
+                    return
+            setattr(cls, name, value)
+            return
+        if not name.startswith("__"):
+            # If a property descriptor (from attr_accessor/attr_writer) exists
+            # on the class and there is no custom ``def name=`` override, use
+            # the property descriptor directly.
+            cls = type(self)
+            for klass in cls.__mro__:
+                if name in klass.__dict__ and isinstance(klass.__dict__[name], property):
+                    object.__setattr__(self, name, value)
+                    return
+                setter = "set_" + name
+                if setter in klass.__dict__:
+                    method = getattr(self, setter)
+                    if callable(method):
+                        method(value)
+                        return
         if name.startswith("_"):
             object.__setattr__(self, name, value)
         else:
-            setter = "set_" + name
-            if hasattr(type(self), setter):
-                getattr(self, setter)(value)
-            else:
-                object.__setattr__(self, "_" + name, value)
+            object.__setattr__(self, "_" + name, value)
 
     def __getattr__(self, name: str) -> Any:
-        # Only instance variables (transpiled as _var) default to nil.
-        # Dunders and non-underscore names are real attribute errors.
-        if name.startswith("_") and not name.startswith("__"):
+        # Only instance variables (transpiled as _var) and class variables
+        # (transpiled as cls_var) default to nil.
+        if (name.startswith("_") and not name.startswith("__")) or name.startswith("cls_"):
             return None
         # Delegate to other __getattr__ in MRO (e.g. Renderable.__getattr__)
         # before raising. RubyObject may precede Renderable in the MRO when a
@@ -233,9 +551,21 @@ class RubyObject(metaclass=RubyClassMeta):
             return super().__getattr__(name)
         except AttributeError:
             pass
-        raise AttributeError(
-            f"{type(self).__name__!r} object has no attribute {name!r}"
-        )
+        # Fallback: remap foo_is/foo_bang → foo (Ruby ?/! suffixes).
+        return _remap_bang_is(self, name)
+
+    def __call__(self, *args: Any, **kwargs: Any) -> "RubyObject":
+        """Make instances callable, returning self.
+
+        The transpiler adds ``()`` to every attribute read (``obj.attr`` →
+        ``obj.attr()``). For object-valued attributes (e.g. an RPG data class
+        holding a ``Damage`` instance), the property returns the instance and
+        the ``()`` must not fail — it returns self, matching the marshal
+        ``RubyObject`` (``_ruby_object_call``). This also makes
+        ``_make_callable``'s ``callable(value)`` check pass for objects so they
+        pass through unwrapped.
+        """
+        return self
 
     def method(self, name: str) -> Any:
         """Ruby ``Object#method`` — returns a callable bound method by name.
@@ -243,37 +573,43 @@ class RubyObject(metaclass=RubyClassMeta):
         Returns a :class:`_RubyMethod` wrapper so Ruby's ``.call`` / ``.()``
         / ``===`` idioms work on the result.
         """
-        return _RubyMethod(getattr(self, name))
+        from engine.transpiler.util import sanitize_name
+
+        return _RubyMethod(getattr(self, sanitize_name(str(name))))
 
     def send(self, name: str, *args: Any, **kwargs: Any) -> Any:
         """Ruby ``Object#send`` — calls the method by name with args."""
-        return getattr(self, name)(*args, **kwargs)
+        from engine.transpiler.util import sanitize_name
+
+        return getattr(self, sanitize_name(str(name)))(*args, **kwargs)
 
     def __send__(self, name: str, *args: Any, **kwargs: Any) -> Any:
         """Ruby ``Object#__send__`` — alias for ``send``."""
         return self.send(name, *args, **kwargs)
 
-    def respond_to_is(self, name: str, *args: Any) -> bool:
+    def respond_to(self, name: str, *args: Any) -> bool:
         """Ruby ``Object#respond_to?`` — checks if the object has a method."""
-        return hasattr(self, name)
+        from engine.transpiler.util import sanitize_name
+
+        return hasattr(self, sanitize_name(str(name)))
 
     def class_(self) -> type:
         """Ruby ``Object#class`` — returns the class."""
         return type(self)
 
-    def is_a_is(self, cls: type) -> bool:
+    def is_a(self, cls: type) -> bool:
         """Ruby ``Object#is_a?`` — isinstance check."""
         return isinstance(self, cls)
 
-    def kind_of_is(self, cls: type) -> bool:
+    def kind_of(self, cls: type) -> bool:
         """Ruby ``Object#kind_of?`` — alias for ``is_a?``."""
         return isinstance(self, cls)
 
-    def instance_of_is(self, cls: type) -> bool:
+    def instance_of(self, cls: type) -> bool:
         """Ruby ``Object#instance_of?`` — exact type check."""
         return type(self) is cls
 
-    def nil_is(self) -> bool:
+    def nil(self) -> bool:
         """Ruby ``Object#nil?`` — always false for non-nil objects."""
         return False
 
@@ -299,32 +635,35 @@ class RubyObject(metaclass=RubyClassMeta):
         """Ruby ``Object#freeze`` — no-op (Python has no freeze)."""
         return self
 
-    def frozen_is(self) -> bool:
+    def frozen(self) -> bool:
         """Ruby ``Object#frozen?`` — always false (no freeze support)."""
         return False
 
-    def equal_is(self, other: Any) -> bool:
+    def equal(self, other: Any) -> bool:
         """Ruby ``Object#equal?`` — identity check."""
         return self is other
 
     def instance_variable_get(self, name: str) -> Any:
         """Ruby ``Object#instance_variable_get`` — get ``@var`` by name."""
-        attr = name.lstrip("@")
+        attr = str(name).lstrip("@")
         return getattr(self, f"_{attr}", None)
 
     def instance_variable_set(self, name: str, value: Any) -> Any:
         """Ruby ``Object#instance_variable_set`` — set ``@var`` by name."""
-        attr = name.lstrip("@")
+        attr = str(name).lstrip("@")
         setattr(self, f"_{attr}", value)
         return value
 
     def instance_variables(self) -> list:
         """Ruby ``Object#instance_variables`` — list of ``@var`` names."""
-        return [
-            f"@{k[1:]}"
+        from .array import Array
+        from .string import RubyString
+
+        return Array([
+            RubyString(f"@{k[1:]}")
             for k in self.__dict__
             if k.startswith("_") and not k.startswith("__")
-        ]
+        ])
 
 
 def Struct(*fields: str) -> type:

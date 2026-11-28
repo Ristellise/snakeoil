@@ -1,0 +1,700 @@
+"""Isolated regression tests for specific engine/transpiler bugs.
+
+Each test reproduces a concrete failure found in the wild (usually via
+``py-spy`` on a frozen ``main.py``) as a minimal, self-contained Ruby
+snippet. A test transpiles the snippet, checks the output, and executes it
+under a timeout so a hang fails the test instead of hanging the suite.
+
+Run:
+    .venv/Scripts/python.exe tools/misc_test.py
+    .venv/Scripts/python.exe tools/misc_test.py -v
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+
+from engine.transpiler import SnakeOilTranspiler
+import engine.ruby as ruby
+
+
+def transpile(src: str) -> str:
+    """Transpile a Ruby source string to Python source."""
+    return SnakeOilTranspiler().compile_source(src.encode())
+
+
+def exec_namespace() -> dict:
+    """Minimal namespace for executing transpiled snippets (no SDL/game)."""
+    from engine.core import block_iter
+    import types as _types
+
+    _RGSS = _types.SimpleNamespace(
+        each=block_iter.each,
+        times=block_iter.times,
+        upto=block_iter.upto,
+        downto=block_iter.downto,
+    )
+    return {
+        "_RGSS": _RGSS,
+        "RubyString": ruby.RubyString,
+        "Array": ruby.Array,
+        "Hash": ruby.Hash,
+        "String": ruby.String,
+        "Integer": ruby.Integer,
+        "Float": ruby.Float,
+        "Numeric": ruby.Numeric,
+        "RubyObject": ruby.RubyObject,
+        "Object": ruby.Object,
+        "NilClass": ruby.NilClass,
+        "Proc": ruby.Proc,
+        "Range": ruby.Range,
+        "Regexp": ruby.Regexp,
+        "Struct": ruby.Struct,
+        "g": ruby.g,
+        "rand": ruby.rand,
+        "srand": ruby.srand,
+        "loop": ruby.loop,
+        "each": block_iter.each,
+        "times": block_iter.times,
+        "upto": block_iter.upto,
+        "downto": block_iter.downto,
+        "BreakFromBlock": block_iter.BreakFromBlock,
+        "NextFromBlock": block_iter.NextFromBlock,
+        "ReturnFromBlock": block_iter.ReturnFromBlock,
+        "_next_block": ruby._next_block,
+        "_break_block": ruby._break_block,
+        "_rescue": ruby._rescue,
+        "_aset": ruby._aset,
+        "_augassign_attr": ruby._augassign_attr,
+        "_register_scoped": ruby._register_scoped,
+        "_self_ref": ruby._self_ref,
+        "_classmethod": ruby._classmethod,
+        "_reopen_class": ruby._reopen_class,
+        "Enumerable": ruby.Enumerable,
+        "Comparable": ruby.Comparable,
+        "attr": ruby.attr,
+        "attr_reader": ruby.attr_reader,
+        "attr_writer": ruby.attr_writer,
+        "attr_accessor": ruby.attr_accessor,
+        "include": ruby.include,
+        "extend": ruby.extend,
+        "instance_eval": ruby.instance_eval,
+        "class_eval": ruby.class_eval,
+        "module_eval": ruby.module_eval,
+        "RE_MATCH": ruby.RE_MATCH,
+        "_ruby_truthy": ruby._ruby_truthy,
+        "_re_compile": ruby._re_compile,
+        "_cmp": ruby._cmp,
+        "_ruby_div": ruby._ruby_div,
+        "_to_i": ruby._to_i,
+        "_to_f": ruby._to_f,
+        "_to_s": ruby._to_s,
+        "_to_a": ruby._to_a,
+        "_next": ruby._next,
+        "_pred": ruby._pred,
+        "_ceil": ruby._ceil,
+        "_floor": ruby._floor,
+        "_round": ruby._round,
+        "_truncate": ruby._truncate,
+        "_even": ruby._even,
+        "_odd": ruby._odd,
+        "_chr": ruby._chr,
+        "_gcd": ruby._gcd,
+        "_digits": ruby._digits,
+        "_divmod": ruby._divmod,
+        "_pow": ruby._pow,
+        "_finite": ruby._finite,
+        "_nan": ruby._nan,
+        "_step": ruby._step,
+        "_const_get": ruby._const_get,
+        "__name__": "misc_test",
+    }
+
+
+class BeginUntilWithCaseBody(unittest.TestCase):
+    """``begin ... case ... end until cond`` must keep its body.
+
+    Root cause of a hard freeze in ``scripts/234_カルト鳥籠_イベント範囲.rb``
+    ``CaltRangeEvent.read_diagram`` (found via ``py-spy dump``): the loop
+
+        begin
+          case diagram.slice!(0, 1)
+          when "\\n" then ...
+          ...
+          end
+        end until diagram.empty?
+
+    transpiled to an empty body::
+
+        while not _ruby_truthy(diagram.empty_is()):
+            pass
+
+    because ``visit_until_modifier`` only kept the body when it was a single
+    statement. A ``case`` transpiles to *two* statements (``_case_0 = recv``
+    plus the ``if/elif`` chain), so the multi-statement list was dropped and
+    replaced with ``pass``. With the body gone, ``diagram`` never shrinks and
+    the loop spins forever.
+
+    The same bug affects ``visit_while_modifier`` (``begin ... end while``).
+    """
+
+    SNIPPET = (
+        'diagram = "abc"\n'
+        "range_list = []\n"
+        "begin\n"
+        "  case diagram.slice!(0, 1)\n"
+        '  when "a"\n'
+        "    range_list.push [1]\n"
+        '  when "b"\n'
+        "    range_list.push [2]\n"
+        "  end\n"
+        "end until diagram.empty?\n"
+    )
+
+    def test_body_not_dropped_to_pass(self) -> None:
+        """The transpiled loop body must contain the case logic, not ``pass``."""
+        out = transpile(self.SNIPPET)
+        # The while loop must have a real body — the case dispatch. If the
+        # body was dropped, the loop is `while ...: pass` (infinite loop).
+        self.assertIn("while", out)
+        # `range_list.push` (→ range_list.push(...)) must appear INSIDE the
+        # loop body. If it's absent, the body was dropped to `pass`.
+        self.assertIn(
+            "range_list.push",
+            out,
+            msg="loop body was dropped to `pass` — case statement lost:\n"
+            + out,
+        )
+
+    def test_loop_terminates(self) -> None:
+        """Executing the snippet must terminate (not hang forever).
+
+        Runs the transpiled code in a thread with a hard timeout. If the body
+        was dropped, ``diagram`` never empties and this hangs — the test
+        fails instead of hanging the suite.
+        """
+        out = transpile(self.SNIPPET)
+        ns = exec_namespace()
+
+        result: dict = {}
+
+        def run() -> None:
+            try:
+                exec(out, ns)
+                result["ok"] = True
+            except BaseException as exc:  # noqa: BLE001
+                result["exc"] = exc
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(timeout=5.0)
+        if t.is_alive():
+            self.fail(
+                "loop did not terminate within 5s — body was dropped to "
+                "`pass`, so `diagram` never empties (infinite loop):\n" + out
+            )
+        if "exc" in result:
+            raise result["exc"]
+        # After the loop, every char was sliced off → diagram is empty.
+        self.assertEqual(str(ns["diagram"]), "")
+
+
+class SpaceshipOperator(unittest.TestCase):
+    """``a <=> b`` (spaceship) must transpile to ``_cmp(a, b)``, not ``a + b``.
+
+    Root cause: the transpiler's binary-operator dispatch in
+    ``_expressions.py`` looked up the operator in ``op_map`` with a fallback
+    of ``ast.Add``. ``<=>`` was not in the map, so ``a <=> b`` silently
+    became ``a + b`` — a wrong-value bug (not a crash). Used in 2 scripts
+    (207, 216) inside ``sort!`` blocks; latent because ``Array#sort!`` is
+    not yet implemented, but would corrupt sort order once it lands.
+
+    Ruby ``<=>`` returns -1 / 0 / 1, or ``nil`` if the operands are
+    incomparable (e.g. ``1 <=> "a"``, or NaN). Python raises ``TypeError``
+    for incomparable operands, so a helper is needed to return ``None``.
+    """
+
+    def test_transpiles_to_cmp_not_add(self) -> None:
+        """``a <=> b`` must emit ``_cmp(a, b)``, never ``a + b``."""
+        out = transpile("x = a <=> b\n")
+        self.assertIn("_cmp(a, b)", out)
+        self.assertNotIn("a + b", out)
+
+    def test_cmp_helper_values(self) -> None:
+        """``_cmp`` returns -1 / 0 / 1, or None for incomparable operands."""
+        self.assertEqual(ruby._cmp(1, 2), -1)
+        self.assertEqual(ruby._cmp(2, 2), 0)
+        self.assertEqual(ruby._cmp(3, 2), 1)
+        # incomparable (int vs str) → None, not TypeError
+        self.assertIsNone(ruby._cmp(1, "a"))
+        # NaN → None (NaN is not <, >, or == any number)
+        self.assertIsNone(ruby._cmp(float("nan"), 1.0))
+
+    def test_executes_correctly(self) -> None:
+        """Transpiled ``<=>`` must produce correct results at runtime."""
+        out = transpile(
+            "lo = 1 <=> 2\n"
+            "eq = 5 <=> 5\n"
+            "hi = 9 <=> 3\n"
+        )
+        ns = exec_namespace()
+        exec(out, ns)
+        self.assertEqual(ns["lo"], -1)
+        self.assertEqual(ns["eq"], 0)
+        self.assertEqual(ns["hi"], 1)
+
+
+class ToSPreservesRubyString(unittest.TestCase):
+    """``_to_s(numeric)`` must return a ``RubyString``, not a plain ``str``.
+
+    Root cause of the flaky ``TypeError: must be str or None, not re.Pattern``
+    crash (todo #01), reproduced deterministically via TAS at the title/save
+    screen in ``302_MOG_Monogatari`` ``draw_picture_number_file``::
+
+        number = value.abs.to_s.split(//)   # // → _re_compile('')
+
+    ``_to_s`` dispatched ``recv.to_s`` when present, else fell back to
+    ``str(recv)``. Plain numerics (``int``/``float``) have no ``to_s``, so
+    ``_to_s(abs(123))`` returned a plain ``str``. The subsequent
+    ``.split(_re_compile(''))`` then called Python's ``str.split``, which
+    rejects ``re.Pattern`` — instead of ``RubyString.split``, which handles
+    regex patterns. This broke every ``.to_s.<ruby_str_method>`` chain on a
+    numeric ``to_s`` result (34 sites across scripts), not just ``split``.
+    """
+
+    def test_to_s_on_int_returns_rubystring(self) -> None:
+        """``_to_s(int)`` must return a ``RubyString`` so methods chain."""
+        result = ruby._to_s(abs(123))
+        self.assertIsInstance(result, ruby.RubyString)
+        self.assertEqual(str(result), "123")
+
+    def test_split_on_numeric_to_s_with_regex(self) -> None:
+        """The exact crash repro: ``value.abs.to_s.split(//)`` must work.
+
+        ``//`` transpiles to ``_re_compile('')`` (a compiled ``re.Pattern``).
+        ``RubyString.split`` handles ``re.Pattern``; plain ``str.split`` does
+        not — so ``_to_s`` must preserve the ``RubyString`` type.
+        """
+        s = ruby._to_s(abs(123))
+        parts = s.split(ruby._re_compile(""))
+        self.assertEqual([str(p) for p in parts], ["1", "2", "3"])
+
+    def test_transpiled_chain_executes(self) -> None:
+        """Transpiled ``value.abs.to_s.split(//)`` runs without TypeError."""
+        out = transpile("number = 123.abs.to_s.split(//)\n")
+        ns = exec_namespace()
+        exec(out, ns)
+        self.assertEqual([str(p) for p in ns["number"]], ["1", "2", "3"])
+
+
+class StringEscapesAndChainedStrings(unittest.TestCase):
+    """Double-quoted escapes, octal UTF-8 sequences, single-quoted literals, and chained strings."""
+
+    def test_double_quoted_escapes(self) -> None:
+        out = transpile(
+            'nl = "a\\nb"\n'
+            'esc = "\\eV[1]"\n'
+            'nul = "\\x00" * 4\n'
+            'vu = "\\343\\202\\224"\n'
+            'sq = \'\\n\\e\'\n'
+            'ch = "foo" "bar"\n'
+        )
+        ns = exec_namespace()
+        exec(out, ns)
+        self.assertEqual(str(ns["nl"]), "a\nb")
+        self.assertEqual(str(ns["esc"]), "\x1bV[1]")
+        self.assertEqual(len(ns["nul"]), 4)
+        self.assertEqual(str(ns["nul"]), "\x00\x00\x00\x00")
+        self.assertEqual(str(ns["vu"]), "ゔ")
+        self.assertEqual(str(ns["sq"]), r"\n\e")
+        self.assertEqual(str(ns["ch"]), "foobar")
+
+
+class RegexAndMatchSemantics(unittest.TestCase):
+    """Regex escapes, flags, =~ operand order, and $1..$N capture groups."""
+
+    def test_regex_escapes_and_flags(self) -> None:
+        out = transpile(
+            's = "\\eV[42]"\n'
+            's.gsub!(/\\ev\\[(\\d+)\\]/i) { $1.to_i + 8 }\n'
+            'empty_note = ""\n'
+            'm1 = empty_note =~ /<tag:(\\d+)>/\n'
+            'm2 = "<tag:7>" =~ /<tag:(\\d+)>/\n'
+            'g1 = $1\n'
+            'm3 = /<tag:(\\d+)>/ =~ "<tag:9>"\n'
+            'g2 = $1\n'
+            'nil_match = /abc/.match(nil)\n'
+            'sub_cap = "item_15"[/(\\d+)/, 1]\n'
+            'slc = "hello\nworld".slice(/^.*$/) \n'
+        )
+        ns = exec_namespace()
+        exec(out, ns)
+        self.assertEqual(str(ns["s"]), "50")
+        self.assertIsNone(ns["m1"])
+        self.assertEqual(ns["m2"], 0)
+        self.assertEqual(str(ns["g1"]), "7")
+        self.assertEqual(ns["m3"], 0)
+        self.assertEqual(str(ns["g2"]), "9")
+        self.assertIsNone(ns["nil_match"])
+        self.assertEqual(str(ns["sub_cap"]), "15")
+        self.assertEqual(str(ns["slc"]), "hello")
+
+
+class StatementExpressionsAndImplicitReturns(unittest.TestCase):
+    """Statement-level literals/unaries, implicit return of assignments and subscript ||=."""
+
+    def test_implicit_returns(self) -> None:
+        out = transpile(
+            "class Box\n"
+            "  def initialize\n"
+            "    @data = []\n"
+            "    @cache = {}\n"
+            "  end\n"
+            "  def false_val; false; end\n"
+            "  def not_empty; ![1].empty?; end\n"
+            "  def [](i)\n"
+            "    @data[i] ||= i * 10\n"
+            "  end\n"
+            "  def join_lines(arr)\n"
+            '    arr.inject("") { |r, t| r += t + "\\n" }\n'
+            "  end\n"
+            "  def put(k, v)\n"
+            "    return true, (@cache[k] = v)\n"
+            "  end\n"
+            "end\n"
+            "b = Box.new\n"
+            "f_res = b.false_val\n"
+            "ne_res = b.not_empty\n"
+            "idx_res = b[3]\n"
+            'inj_res = b.join_lines(["a", "b"])\n'
+            'ok, val = b.put("x", 99)\n'
+        )
+        ns = exec_namespace()
+        exec(out, ns)
+        self.assertIs(ns["f_res"], False)
+        self.assertIs(ns["ne_res"], True)
+        self.assertEqual(ns["idx_res"], 30)
+        self.assertEqual(str(ns["inj_res"]), "a\nb\n")
+        self.assertIs(ns["ok"], True)
+        self.assertEqual(ns["val"], 99)
+
+
+class BlockExpressionsAndControlFlow(unittest.TestCase):
+    """Blocks in expression position and next/break/return inside blocks."""
+
+    def test_blocks_in_expressions_and_control_flow(self) -> None:
+        out = transpile(
+            "class Finder\n"
+            "  def first_over(arr, limit)\n"
+            "    arr.each do |x|\n"
+            "      return x * 10 if x > limit\n"
+            "    end\n"
+            "    return -1\n"
+            "  end\n"
+            "end\n"
+            "f = [1, 4, 2].find { |x| x > 2 }\n"
+            "s = [1, 2, 3, 4].select do |x|\n"
+            "  y = x * 2\n"
+            "  next y > 4\n"
+            "end\n"
+            "comb = [1, 2].collect { |x| x + 1 } + [10]\n"
+            "ret_val = Finder.new.first_over([1, 5, 9], 3)\n"
+        )
+        ns = exec_namespace()
+        exec(out, ns)
+        self.assertEqual(ns["f"], 4)
+        self.assertEqual(list(ns["s"]), [3, 4])
+        self.assertEqual(list(ns["comb"]), [2, 3, 10])
+        self.assertEqual(ns["ret_val"], 50)
+
+
+class ControlFlowAndParameters(unittest.TestCase):
+    """Parameter-referencing defaults, case/when constants, unless/else, bare Kernel calls."""
+
+    def test_params_case_unless_and_bare_rand(self) -> None:
+        out = transpile(
+            "class Mover\n"
+            "  ROUTE_END = 0\n"
+            "  MODE = 2\n"
+            "  case MODE\n"
+            "  when 2\n"
+            "    TABLE = [10, 20]\n"
+            "  end\n"
+            "  def pair(ax, ay = ax)\n"
+            "    [ax, ay]\n"
+            "  end\n"
+            "  def check_case(v)\n"
+            "    case v\n"
+            "    when ROUTE_END\n"
+            '      "end"\n'
+            "    when /^ok/\n"
+            '      "regex"\n'
+            "    when String\n"
+            '      "str"\n'
+            "    when 1..3\n"
+            '      "range"\n'
+            "    else\n"
+            '      "other"\n'
+            "    end\n"
+            "  end\n"
+            "  def check_unless(flag)\n"
+            "    unless flag\n"
+            '      "was_false"\n'
+            "    else\n"
+            '      "was_true"\n'
+            "    end\n"
+            "  end\n"
+            "  def tbl; TABLE[1]; end\n"
+            "end\n"
+            "m = Mover.new\n"
+            "p1 = m.pair(7)\n"
+            "p2 = m.pair(7, 9)\n"
+            "c0 = m.check_case(0)\n"
+            'cs = m.check_case("hi")\n'
+            "cr = m.check_case(2)\n"
+            'cx = m.check_case("ok_go")\n'
+            "u0 = m.check_unless(false)\n"
+            "u1 = m.check_unless(true)\n"
+            "tb = m.tbl\n"
+            "r_ok = rand < 2.0\n"
+        )
+        ns = exec_namespace()
+        exec(out, ns)
+        self.assertEqual(list(ns["p1"]), [7, 7])
+        self.assertEqual(list(ns["p2"]), [7, 9])
+        self.assertEqual(str(ns["c0"]), "end")
+        self.assertEqual(str(ns["cs"]), "str")
+        self.assertEqual(str(ns["cr"]), "range")
+        self.assertEqual(str(ns["cx"]), "regex")
+        self.assertEqual(str(ns["u0"]), "was_false")
+        self.assertEqual(str(ns["u1"]), "was_true")
+        self.assertEqual(ns["tb"], 20)
+        self.assertIs(ns["r_ok"], True)
+
+
+class ClassMetaprogrammingAndAttributes(unittest.TestCase):
+    """Coexisting instance/class methods, @@cvar writes, nested module reopens, attr_writer vs set_."""
+
+    def test_metaprogramming_edge_cases(self) -> None:
+        out = transpile(
+            "module Outer\n"
+            "  module Inner\n"
+            "    A = 1\n"
+            "  end\n"
+            "end\n"
+            "module Outer\n"
+            "  module Inner\n"
+            "    B = 2\n"
+            "  end\n"
+            "end\n"
+            "class SceneSample\n"
+            "  @@start = false\n"
+            "  attr_reader :items, :direction\n"
+            "  def initialize\n"
+            "    @items = []\n"
+            "    @direction = 2\n"
+            "  end\n"
+            "  def set_direction(d)\n"
+            "    @direction = d if d != 0\n"
+            "  end\n"
+            "  def start\n"
+            "    @@start = false\n"
+            '    "instance_started"\n'
+            "  end\n"
+            "  def self.start\n"
+            "    @@start = true\n"
+            "  end\n"
+            "  def self.start?\n"
+            "    @@start\n"
+            "  end\n"
+            "end\n"
+            "class SceneSample\n"
+            "  attr_writer :direction\n"
+            "end\n"
+            "SceneSample.start\n"
+            "before_inst = SceneSample.start?\n"
+            "inst = SceneSample.new\n"
+            "inst_ret = inst.start\n"
+            "after_inst = SceneSample.start?\n"
+            "inst.items.push(42)\n"
+            "inst.set_direction(0)\n"
+            "dir_after_zero = inst.direction\n"
+            "inst.direction = 8\n"
+            "dir_after_assign = inst.direction\n"
+            "sum_ab = Outer::Inner::A + Outer::Inner::B\n"
+        )
+        ns = exec_namespace()
+        exec(out, ns)
+        self.assertIs(ns["before_inst"], True)
+        self.assertEqual(str(ns["inst_ret"]), "instance_started")
+        self.assertIs(ns["after_inst"], False)
+        self.assertEqual(list(ns["inst"].items()), [42])
+        self.assertEqual(ns["dir_after_zero"], 2)
+        self.assertEqual(ns["dir_after_assign"], 8)
+        self.assertEqual(ns["sum_ab"], 3)
+
+
+class OrAssignRubyTruthiness(unittest.TestCase):
+    """``||=`` and ``&&=`` must use Ruby truthiness (0, "", [], {} are truthy)."""
+
+    def test_or_assign_preserves_zero_and_empty_containers(self) -> None:
+        out = transpile(
+            "a = 0\n"
+            "a ||= 99\n"
+            's = ""\n'
+            's ||= "fallback"\n'
+            "arr = []\n"
+            "orig_arr = arr\n"
+            "arr ||= [1, 2]\n"
+            "same_arr = arr.equal?(orig_arr)\n"
+            "n = nil\n"
+            "n ||= 42\n"
+            "f = false\n"
+            "f ||= 77\n"
+        )
+        ns = exec_namespace()
+        exec(out, ns)
+        self.assertEqual(ns["a"], 0)
+        self.assertEqual(str(ns["s"]), "")
+        self.assertIs(ns["same_arr"], True)
+        self.assertEqual(ns["n"], 42)
+        self.assertEqual(ns["f"], 77)
+
+
+class NumericAndRangeEdgeCases(unittest.TestCase):
+    """Numeric and Range methods routed via Option A."""
+
+    def test_numeric_and_range_methods(self) -> None:
+        out = transpile(
+            "ev = 4.even?\n"
+            "od = 3.odd?\n"
+            "ch = 65.chr\n"
+            "gc = 12.gcd(8)\n"
+            "dg = 123.digits\n"
+            "dm = 17.divmod(5)\n"
+            "pw = 2.pow(10)\n"
+            "st = []\n"
+            "1.step(7, 3) { |i| st << i }\n"
+            "ra = (1..4).to_a\n"
+            "rmin = (2..6).min\n"
+            "rmax = (2..6).max\n"
+            "rsum = (1..4).sum\n"
+            "rcnt = (1..5).count\n"
+            "rinc = (1..5).include?(3)\n"
+        )
+        ns = exec_namespace()
+        exec(out, ns)
+        self.assertIs(ns["ev"], True)
+        self.assertIs(ns["od"], True)
+        self.assertEqual(str(ns["ch"]), "A")
+        self.assertEqual(ns["gc"], 4)
+        self.assertEqual(list(ns["dg"]), [3, 2, 1])
+        self.assertEqual(list(ns["dm"]), [3, 2])
+        self.assertEqual(ns["pw"], 1024)
+        self.assertEqual(list(ns["st"]), [1, 4, 7])
+        self.assertEqual(list(ns["ra"]), [1, 2, 3, 4])
+        self.assertEqual(ns["rmin"], 2)
+        self.assertEqual(ns["rmax"], 6)
+        self.assertEqual(ns["rsum"], 10)
+        self.assertEqual(ns["rcnt"], 5)
+        self.assertIs(ns["rinc"], True)
+
+
+class EnumerableAndComparableMixins(unittest.TestCase):
+    """Custom classes including Enumerable and Comparable."""
+
+    def test_enumerable_and_comparable(self) -> None:
+        out = transpile(
+            "class Bag\n"
+            "  include Enumerable\n"
+            "  def initialize(items)\n"
+            "    @items = items\n"
+            "  end\n"
+            "  def each(&block)\n"
+            "    @items.each(&block)\n"
+            "  end\n"
+            "end\n"
+            "class Card\n"
+            "  include Comparable\n"
+            "  attr(:rank, true)\n"
+            "  def initialize(rank)\n"
+            "    @rank = rank\n"
+            "  end\n"
+            "  def <=>(other)\n"
+            "    @rank <=> other.rank\n"
+            "  end\n"
+            "end\n"
+            "b = Bag.new([3, 1, 4, 2])\n"
+            "mapped = b.map { |x| x * 2 }\n"
+            "evens = b.select { |x| x.even? }\n"
+            "total = b.inject(0) { |acc, x| acc + x }\n"
+            "c1 = Card.new(5)\n"
+            "c2 = Card.new(10)\n"
+            "lt = c1 < c2\n"
+            "btw = c1.between?(Card.new(1), Card.new(7))\n"
+            "sorted_ranks = [c2, c1].sort.map { |c| c.rank }\n"
+        )
+        ns = exec_namespace()
+        exec(out, ns)
+        self.assertEqual(list(ns["mapped"]), [6, 2, 8, 4])
+        self.assertEqual(list(ns["evens"]), [4, 2])
+        self.assertEqual(ns["total"], 10)
+        self.assertIs(ns["lt"], True)
+        self.assertIs(ns["btw"], True)
+        self.assertEqual(list(ns["sorted_ranks"]), [5, 10])
+
+
+class RpgPhase2AndFileIO(unittest.TestCase):
+    """Phase 2 RPG::* classes, File.open block IO, and instance_eval."""
+
+    def test_rpg_phase2_file_open_and_instance_eval(self) -> None:
+        import os
+        import tempfile
+        from engine.rgss import File, RPG
+        from engine.rgss import rpg as _rpg_data
+        from engine.ruby import Marshal
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            save_path = os.path.join(tmpdir, "test_save.rvdata2")
+            out = transpile(
+                "ce = RPG::CommonEvent.new\n"
+                "ce.trigger = 2\n"
+                "is_par = ce.parallel?\n"
+                "is_auto = ce.autorun?\n"
+                "en = RPG::Enemy.new\n"
+                "is_base = en.is_a?(RPG::BaseItem)\n"
+                "an = RPG::Animation.new\n"
+                "an.position = 3\n"
+                "to_scr = an.to_screen?\n"
+                "class DynTarget\n"
+                "  def self.make_m(name, val)\n"
+                '    instance_eval("def #{name}; #{val}; end")\n'
+                "  end\n"
+                '  make_m("hello", 123)\n'
+                "end\n"
+                "dyn_res = DynTarget.hello\n"
+                f'File.open("{save_path}", "wb") {{ |f| Marshal.dump([10, 20, 30], f) }}\n'
+                f'loaded = File.open("{save_path}", "rb") {{ |f| Marshal.load(f) }}\n'
+            )
+            ns = exec_namespace()
+            ns["RPG"] = RPG
+            ns["File"] = File
+            ns["Marshal"] = Marshal
+            ns.update(_rpg_data.FLAT_NAMES)
+            exec(out, ns)
+            self.assertIs(ns["is_par"], True)
+            self.assertIs(ns["is_auto"], False)
+            self.assertIs(ns["is_base"], True)
+            self.assertIs(ns["to_scr"], True)
+            self.assertEqual(ns["dyn_res"], 123)
+            self.assertEqual(list(ns["loaded"]), [10, 20, 30])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

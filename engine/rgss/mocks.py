@@ -9,22 +9,13 @@ from __future__ import annotations
 from typing import Any
 
 from engine.debug_stub import stub_log
+from engine.ruby.macros import attr_accessor
+from engine.ruby.metaprogramming import RubyClassMeta, RubyObject, _classmethod
+from engine.win32 import Win32API
 
 
-class Win32API:
-    """Mock Win32API — all calls return 0. Never touches real ctypes."""
-
-    def __init__(
-        self, dll: str, func: str, import_types: str, export_type: str
-    ) -> None:
-        pass
-
-    def call(self, *args: Any) -> int:
-        return 0
-
-
-class Sound:
-    """RGSS Sound module — system sound effects. All no-ops."""
+class Sound(RubyObject):
+    """RGSS Sound module — system sound effects."""
 
     @staticmethod
     @stub_log
@@ -148,67 +139,80 @@ class Sound:
 
 
 class Audio:
-    """RGSS Audio module — BGM/BGS/ME/SE playback. All no-ops."""
+    """RGSS Audio module — BGM/BGS/ME/SE playback.
+
+    Delegates to :mod:`engine.core.audio` (SDL_mixer) for real playback.
+    """
 
     @staticmethod
-    @stub_log
     def setup_midi() -> None:
-        pass
+        from engine.core import audio
+        audio.setup_midi()
 
     @staticmethod
-    @stub_log
-    def bgm_play(name: str, volume: int = 100, pitch: int = 100) -> None:
-        pass
+    def bgm_play(name: str, volume: int = 100, pitch: int = 100, pos: int = 0) -> None:
+        from engine.core import audio
+        audio.bgm_play(name, volume, pitch, pos)
 
     @staticmethod
-    @stub_log
-    def bgs_play(name: str, volume: int = 100, pitch: int = 100) -> None:
-        pass
+    def bgs_play(name: str, volume: int = 100, pitch: int = 100, pos: int = 0) -> None:
+        from engine.core import audio
+        audio.bgs_play(name, volume, pitch, pos)
 
     @staticmethod
-    @stub_log
     def me_play(name: str, volume: int = 100, pitch: int = 100) -> None:
-        pass
+        from engine.core import audio
+        audio.me_play(name, volume, pitch)
 
     @staticmethod
-    @stub_log
     def se_play(name: str, volume: int = 100, pitch: int = 100) -> None:
-        pass
+        from engine.core import audio
+        audio.se_play(name, volume, pitch)
 
     @staticmethod
-    @stub_log
     def bgm_stop() -> None:
-        pass
+        from engine.core import audio
+        audio.bgm_stop()
 
     @staticmethod
-    @stub_log
     def bgm_fade(time: int) -> None:
-        pass
+        from engine.core import audio
+        audio.bgm_fade(time)
 
     @staticmethod
-    @stub_log
     def bgs_stop() -> None:
-        pass
+        from engine.core import audio
+        audio.bgs_stop()
 
     @staticmethod
-    @stub_log
     def bgs_fade(time: int) -> None:
-        pass
+        from engine.core import audio
+        audio.bgs_fade(time)
 
     @staticmethod
-    @stub_log
     def me_stop() -> None:
-        pass
+        from engine.core import audio
+        audio.me_stop()
 
     @staticmethod
-    @stub_log
     def me_fade(time: int) -> None:
-        pass
+        from engine.core import audio
+        audio.me_fade(time)
 
     @staticmethod
-    @stub_log
     def se_stop() -> None:
-        pass
+        from engine.core import audio
+        audio.se_stop()
+
+    @staticmethod
+    def bgm_pos() -> int:
+        from engine.core import audio
+        return audio.bgm_pos()
+
+    @staticmethod
+    def bgs_pos() -> int:
+        from engine.core import audio
+        return audio.bgs_pos()
 
 
 class Thread:
@@ -233,7 +237,7 @@ class Thread:
         return Thread()
 
 
-class FileTest:
+class FileTest(metaclass=RubyClassMeta):
     """Ruby ``FileTest`` module — file test functions.
 
     All methods return safe defaults for crash-free execution (files don't
@@ -241,21 +245,21 @@ class FileTest:
     """
 
     @staticmethod
-    def exist_is(filename: str) -> bool:
+    def exist(filename: str) -> bool:
         """Ruby ``FileTest.exist?`` — always False (no real files)."""
         import os
 
         return os.path.exists(str(filename))
 
     @staticmethod
-    def directory_is(filename: str) -> bool:
+    def directory(filename: str) -> bool:
         """Ruby ``FileTest.directory?`` — always False."""
         import os
 
         return os.path.isdir(str(filename))
 
     @staticmethod
-    def file_is(filename: str) -> bool:
+    def file(filename: str) -> bool:
         """Ruby ``FileTest.file?`` — always False."""
         import os
 
@@ -272,7 +276,7 @@ class FileTest:
             return 0
 
 
-class File:
+class File(metaclass=RubyClassMeta):
     """Ruby ``File`` class — file I/O and path operations.
 
     Implements path utilities (``basename``, ``dirname``, ``extname``,
@@ -281,19 +285,19 @@ class File:
     """
 
     @staticmethod
-    def exist_is(filename: str) -> bool:
+    def exist(filename: str) -> bool:
         """Ruby ``File.exist?`` — delegate to FileTest."""
-        return FileTest.exist_is(filename)
+        return FileTest.exist(filename)
 
     @staticmethod
-    def directory_is(filename: str) -> bool:
+    def directory(filename: str) -> bool:
         """Ruby ``File.directory?`` — delegate to FileTest."""
-        return FileTest.directory_is(filename)
+        return FileTest.directory(filename)
 
     @staticmethod
-    def file_is(filename: str) -> bool:
+    def file(filename: str) -> bool:
         """Ruby ``File.file?`` — delegate to FileTest."""
-        return FileTest.file_is(filename)
+        return FileTest.file(filename)
 
     @staticmethod
     def basename(filename: str, suffix: str | None = None) -> str:
@@ -352,14 +356,17 @@ class File:
         return os.path.normpath(p)
 
     @staticmethod
-    def mtime(filename: str) -> float:
-        """Ruby ``File.mtime(path)`` — modification time (epoch seconds)."""
+    def mtime(filename: str) -> "Time":
+        """Ruby ``File.mtime(path)`` — modification time as a ``Time``.
+
+        Raises ``OSError`` for missing files (Ruby raises ``Errno::ENOENT``)
+        so the caller's ``rescue Time.at(0)`` fallback actually triggers.
+        """
         import os
 
-        try:
-            return os.path.getmtime(str(filename))
-        except OSError:
-            return 0.0
+        from engine.ruby import Time
+
+        return Time.at(os.path.getmtime(str(filename)))
 
     @staticmethod
     def delete(*filenames: str) -> int:
@@ -376,44 +383,129 @@ class File:
         return count
 
     @staticmethod
-    def open(filename: str, mode: str = "r", *args: Any) -> "File":
-        """Ruby ``File.open(path[, mode])`` — open a file.
+    def open(filename: str, mode: Any = "r", *args: Any) -> Any:
+        """Ruby ``File.open(path[, mode][, &block])`` — open a file.
 
-        If a block is given (passed as a callable), it is called with this
-        File object and the result is returned. Otherwise, the File object
-        is returned.
+        If a block is given (passed as the last callable argument), it is
+        called with the ``File`` object, the file is closed in ``finally``,
+        and the block's return value is returned. Otherwise, the ``File``
+        object is returned.
         """
+        import builtins
+        import os
+
+        from engine.ruby.metaprogramming import _is_block
+
+        block = None
+        if _is_block(mode):
+            block = mode
+            mode_str = "r"
+        else:
+            mode_str = str(mode) if mode is not None else "r"
+            if args and _is_block(args[-1]):
+                block = args[-1]
+
+        # Always open an underlying binary handle so both Marshal.dump/load
+        # (pickle) and RubyString read/write work seamlessly.
+        base_mode = mode_str.replace("b", "").replace("t", "") or "r"
+        if base_mode not in ("r", "w", "a", "r+", "w+", "a+"):
+            base_mode = "r"
+        py_mode = base_mode + "b"
+
+        path_str = str(filename).replace("\\", "/")
+        if any(c in base_mode for c in ("w", "a", "+")):
+            parent = os.path.dirname(path_str)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+
         f = File()
-        f._filename = filename
-        f._mode = mode
+        f._filename = path_str
+        f._mode = mode_str
+        f._fp = builtins.open(path_str, py_mode)
+        if block is not None:
+            try:
+                return block(f)
+            finally:
+                f.close()
         return f
 
-    @stub_log
-    def read(self, *args: Any) -> str:
-        """Read — returns empty string."""
-        return ""
+    @_classmethod(prior=None)
+    def read(self: Any, *args: Any) -> Any:
+        """Ruby ``File.read(path)`` (class) and ``file.read([length])`` (instance)."""
+        from engine.ruby.string import RubyString
 
-    @stub_log
-    def write(self, *args: Any) -> int:
-        """Write — no-op, returns 0."""
-        return 0
+        # Class method call: File.read("path")
+        if isinstance(self, type) or not hasattr(self, "_fp"):
+            if not args:
+                return RubyString("")
+            with File.open(args[0], "rb") as fp_obj:
+                raw = fp_obj._fp.read()
+            try:
+                return RubyString(raw.decode("utf-8"))
+            except UnicodeDecodeError:
+                return RubyString(raw.decode("latin-1"))
 
-    @stub_log
+        # Instance method call: f.read([n])
+        fp = getattr(self, "_fp", None)
+        if fp is None or fp.closed:
+            return RubyString("")
+        raw = fp.read(int(args[0])) if args and args[0] is not None else fp.read()
+        try:
+            return RubyString(raw.decode("utf-8"))
+        except UnicodeDecodeError:
+            return RubyString(raw.decode("latin-1"))
+
+    @_classmethod(prior=None)
+    def write(self: Any, *args: Any) -> int:
+        """Ruby ``File.write(path, data)`` (class) and ``file.write(data)`` (instance)."""
+        if isinstance(self, type) or not hasattr(self, "_fp"):
+            if len(args) < 2:
+                return 0
+            path, data = args[0], args[1]
+            with File.open(path, "wb") as fp_obj:
+                return fp_obj.write(data)
+
+        fp = getattr(self, "_fp", None)
+        if fp is None or fp.closed or not args:
+            return 0
+        data = args[0]
+        raw = data if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8")
+        return fp.write(raw)
+
     def close(self) -> None:
-        """Close — no-op."""
-        pass
+        """Close the underlying file handle."""
+        fp = getattr(self, "_fp", None)
+        if fp is not None and not fp.closed:
+            fp.close()
 
-    @stub_log
+    def closed_is(self) -> bool:
+        fp = getattr(self, "_fp", None)
+        return fp is None or fp.closed
+
+    closed = closed_is
+
+    def flush(self) -> "File":
+        fp = getattr(self, "_fp", None)
+        if fp is not None and not fp.closed:
+            fp.flush()
+        return self
+
     def binmode(self) -> "File":
         """Binmode — return self."""
         return self
 
+    def __enter__(self) -> "File":
+        return self
 
-class Dir:
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+
+class Dir(metaclass=RubyClassMeta):
     """Ruby ``Dir`` class — directory operations.
 
     ``Dir.entries(path)`` returns an Array of filenames in *path* (including
-    ``.`` and ``..``). ``Dir.glob(pattern)`` returns matching files.
+    ``.`` and ``..``). ``Dir.glob(pattern)`` / ``Dir[pattern]`` returns matching files.
     """
 
     @staticmethod
@@ -422,9 +514,10 @@ class Dir:
         import os
 
         from engine.ruby.array import Array
+        from engine.ruby.string import RubyString
 
         try:
-            return Array(os.listdir(str(path)))
+            return Array(["." , ".."] + [RubyString(x) for x in os.listdir(str(path))])
         except OSError:
             return Array()
 
@@ -434,96 +527,173 @@ class Dir:
         import glob as _glob
 
         from engine.ruby.array import Array
+        from engine.ruby.string import RubyString
 
-        return Array(_glob.glob(str(pattern)))
+        return Array(RubyString(p) for p in sorted(_glob.glob(str(pattern))))
+
+    @classmethod
+    def __class_getitem__(cls, pattern: str) -> Any:
+        return cls.glob(pattern)
+
+    @staticmethod
+    def mkdir(path: str, *args: Any) -> int:
+        """Ruby ``Dir.mkdir(path[, mode])`` — create directory."""
+        import os
+
+        os.makedirs(str(path).replace("\\", "/"), exist_ok=True)
+        return 0
 
 
 class RPG:
-    """RGSS RPG namespace — audio state objects (BGM, BGS, SE, ME)."""
+    """RGSS RPG namespace — audio state objects (BGM, BGS, SE, ME).
 
-    class BGM:
-        @staticmethod
-        @stub_log
-        def last() -> None:
-            return None
+    Implements ``RPG::AudioFile`` and its subclasses per the RGSS3 manual.
+    Each subclass wraps the corresponding ``Audio`` module method.
+    """
 
-        @staticmethod
-        @stub_log
-        def play(filename: Any = None, volume: int = 100, pitch: int = 100) -> None:
-            pass
+    class AudioFile(RubyObject):
+        """Superclass of BGM, BGS, ME, SE. Holds name/volume/pitch."""
 
-        @staticmethod
-        @stub_log
-        def stop() -> None:
-            pass
+        _name: str = ""
+        _volume: int = 100
+        _pitch: int = 100
+        attr_accessor("name", "volume", "pitch")
 
-        @staticmethod
-        @stub_log
-        def fade(time: int) -> None:
-            pass
+        def __init__(self, name: str = "", volume: int = 100, pitch: int = 100) -> None:
+            self._name = str(name) if name else ""
+            self._volume = volume
+            self._pitch = pitch
 
-        @staticmethod
-        @stub_log
-        def setup(filename: Any, volume: int = 100, pitch: int = 100) -> None:
-            pass
+    class BGM(AudioFile):
+        """Background music. ``play`` calls ``Audio.bgm_play``."""
 
-    class BGS:
-        @staticmethod
-        @stub_log
-        def last() -> None:
-            return None
+        _last: "RPG.BGM | None" = None
+        _pos: int = 0
+        attr_accessor("pos")
 
-        @staticmethod
-        @stub_log
-        def play(filename: Any = None, volume: int = 100, pitch: int = 100) -> None:
-            pass
+        def __init__(self, name: str = "", volume: int = 100, pitch: int = 100) -> None:
+            super().__init__(name, volume, pitch)
+            self._pos = 0
 
-        @staticmethod
-        @stub_log
-        def stop() -> None:
-            pass
+        def play(self, pos: int = 0) -> None:
+            if not self._name:
+                Audio.bgm_stop()
+                RPG.BGM._last = RPG.BGM()
+            else:
+                Audio.bgm_play("Audio/BGM/" + str(self._name), int(self._volume), int(self._pitch), int(pos))
+                RPG.BGM._last = self.clone()
 
-        @staticmethod
-        @stub_log
-        def fade(time: int) -> None:
-            pass
+        def replay(self) -> None:
+            self.play(self._pos)
 
-        @staticmethod
-        @stub_log
-        def setup(filename: Any, volume: int = 100, pitch: int = 100) -> None:
-            pass
+        @classmethod
+        def stop(cls) -> None:
+            Audio.bgm_stop()
+            cls._last = RPG.BGM()
 
-    class SE:
-        """A sound effect instance. ``play`` is a no-op."""
+        @classmethod
+        def fade(cls, time: int) -> None:
+            Audio.bgm_fade(time)
+            cls._last = RPG.BGM()
 
-        def __init__(self, *args: Any) -> None:
-            self.args = args
+        @classmethod
+        def last(cls) -> "RPG.BGM":
+            if cls._last is None:
+                cls._last = RPG.BGM()
+            cls._last._pos = Audio.bgm_pos()
+            return cls._last
 
-        @stub_log
+        def clone(self) -> "RPG.BGM":
+            c = RPG.BGM(self._name, self._volume, self._pitch)
+            c._pos = self._pos
+            return c
+
+    class BGS(AudioFile):
+        """Background sound. ``play`` calls ``Audio.bgs_play``."""
+
+        _last: "RPG.BGS | None" = None
+        _pos: int = 0
+        attr_accessor("pos")
+
+        def __init__(self, name: str = "", volume: int = 80, pitch: int = 100) -> None:
+            super().__init__(name, volume, pitch)
+            self._pos = 0
+
+        def play(self, pos: int = 0) -> None:
+            if not self._name:
+                Audio.bgs_stop()
+                RPG.BGS._last = RPG.BGS()
+            else:
+                Audio.bgs_play("Audio/BGS/" + str(self._name), int(self._volume), int(self._pitch), int(pos))
+                RPG.BGS._last = self.clone()
+
+        def replay(self) -> None:
+            self.play(self._pos)
+
+        @classmethod
+        def stop(cls) -> None:
+            Audio.bgs_stop()
+            cls._last = RPG.BGS()
+
+        @classmethod
+        def fade(cls, time: int) -> None:
+            Audio.bgs_fade(time)
+            cls._last = RPG.BGS()
+
+        @classmethod
+        def last(cls) -> "RPG.BGS":
+            if cls._last is None:
+                cls._last = RPG.BGS()
+            cls._last._pos = Audio.bgs_pos()
+            return cls._last
+
+        def clone(self) -> "RPG.BGS":
+            c = RPG.BGS(self._name, self._volume, self._pitch)
+            c._pos = self._pos
+            return c
+
+    class ME(AudioFile):
+        """Musical effect. ``play`` calls ``Audio.me_play``."""
+
+        def __init__(self, name: str = "", volume: int = 100, pitch: int = 100) -> None:
+            super().__init__(name, volume, pitch)
+
         def play(self) -> None:
-            pass
+            if not self._name:
+                Audio.me_stop()
+            else:
+                Audio.me_play("Audio/ME/" + str(self._name), int(self._volume), int(self._pitch))
 
-        @staticmethod
-        @stub_log
-        def stop() -> None:
-            pass
+        @classmethod
+        def stop(cls) -> None:
+            Audio.me_stop()
 
-    class ME:
-        """A musical effect instance. ``play`` is a no-op."""
+        @classmethod
+        def fade(cls, time: int) -> None:
+            Audio.me_fade(time)
 
-        def __init__(self, *args: Any) -> None:
-            self.args = args
+    class SE(AudioFile):
+        """Sound effect. ``play`` calls ``Audio.se_play``."""
 
-        @stub_log
+        _volume: int = 80
+
+        def __init__(self, name: str = "", volume: int = 80, pitch: int = 100) -> None:
+            super().__init__(name, volume, pitch)
+
         def play(self) -> None:
-            pass
+            if self._name:
+                Audio.se_play("Audio/SE/" + str(self._name), int(self._volume), int(self._pitch))
 
-        @staticmethod
-        @stub_log
-        def stop() -> None:
-            pass
+        @classmethod
+        def stop(cls) -> None:
+            Audio.se_stop()
 
-        @staticmethod
-        @stub_log
-        def fade(time: int) -> None:
-            pass
+
+# Attach the RPG data classes (BaseItem, UsableItem, EquipItem, Skill, Item,
+# Weapon, Armor + inner Feature/Damage/Effect) to the RPG namespace. This runs
+# after ``class RPG:`` is fully defined, so ``register`` can setattr on it.
+# Importing ``rpg`` here (rather than at module top) avoids a cycle: ``rpg``
+# imports only ``engine.ruby.*``, never ``mocks``.
+from . import rpg as _rpg_data
+
+_rpg_data.register(RPG)

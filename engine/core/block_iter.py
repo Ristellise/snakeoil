@@ -22,7 +22,32 @@ class BreakFromBlock(Exception):
 
 
 class NextFromBlock(Exception):
-    """Raised by ``next`` inside a Ruby block to skip to the next iteration."""
+    """Raised by ``next`` inside a Ruby block to skip to the next iteration.
+
+    ``next value`` carries ``value`` as the block's result for iterators that
+    use it (``select``, ``map``, ``find``, ``any?`` …). ``next`` with no value
+    yields ``None`` (Ruby ``nil``)."""
+
+    def __init__(self, value: Any = None) -> None:
+        self.value = value
+
+
+class ReturnFromBlock(Exception):
+    """Raised by ``return`` inside a Ruby block to return from the enclosing method.
+
+    Ruby ``return`` in a block exits the entire enclosing *method* (past the
+    iterator), not just the block. Since blocks compile to nested functions, a
+    plain Python ``return`` would only exit the block function (like ``next``).
+    The transpiler emits ``raise ReturnFromBlock(value)`` instead; it
+    propagates past iterators (``each``/``loop``/``map``/… only catch
+    ``BreakFromBlock``/``NextFromBlock``) up to the method boundary, which
+    catches it and performs the real ``return``.
+
+    Extends ``Exception`` (not ``StandardError``), matching ``Break``/``Next`` —
+    so a bare Ruby ``rescue`` (→ ``except Exception``) won't swallow it."""
+
+    def __init__(self, value: Any = None) -> None:
+        self.value = value
 
 
 def each(obj: Iterable[Any] | None, func: Callable[..., Any]) -> None:
@@ -31,9 +56,20 @@ def each(obj: Iterable[Any] | None, func: Callable[..., Any]) -> None:
     For Hash/dict, calls ``func(key, value)`` (Ruby ``Hash#each`` yields a pair).
     Otherwise calls ``func(item)`` for each item. ``NextFromBlock`` skips to
     the next item; ``BreakFromBlock`` stops the loop. ``None`` obj is a no-op.
+
+    Objects without ``__iter__`` on their type (e.g. ``Game_Followers``, which
+    is a ``RubyObject`` with a custom ``each`` method) can't be iterated by
+    ``for x in obj:`` — Python falls back to the ``__getitem__`` protocol, and
+    Ruby ``__getitem__`` returns ``nil`` out-of-bounds instead of raising
+    ``IndexError``, so the loop never terminates. Delegate to the object's own
+    Ruby ``each`` method in that case (Ruby ``each`` is always method dispatch).
     """
     if obj is None:
         return
+    if not hasattr(type(obj), "__iter__"):
+        each_method = getattr(obj, "each", None)
+        if callable(each_method):
+            return each_method(func)
     try:
         if isinstance(obj, dict):
             for key, value in obj.items():

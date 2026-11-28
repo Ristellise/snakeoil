@@ -10,18 +10,25 @@ wheels/
 .venv
 
 # Game data (copyrighted / large — not committed)
-_full_game/
-unpacked_game/
 tests/
 
 # Extracted RGSS3 helpfile (large reference)
 .tmp/
 
+# Per-game / extracted scripts & transpiled output
+/scripts/
+/game_data/
+.snakeoil/
+
 # Runtime artifacts
 crash.log
+crash_frame.png
+crash_repro.txt
+crash_state.bin
 debug_stub.log
+transpile.log
+tas_run.log
+tas_freeze_dump.txt
 
 # Temp test files
 ttest.rb
-ttest_except.py
-tmp-rgss3a-unpack.py
