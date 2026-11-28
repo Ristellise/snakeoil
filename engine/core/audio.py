@@ -174,28 +174,35 @@ def shutdown() -> None:
 # ---------------------------------------------------------------------------
 
 def _resolve_path(filename: str) -> str | None:
-    """Find *filename* on disk, trying extensions if it has none.
+    """Find *filename* on disk (game dir, RTP dir, or CWD), trying extensions if needed."""
+    from engine.rgss import archive
 
-    Returns the first matching path, or ``None`` if not found.
-    """
     name = str(filename).replace("\\", "/")
 
     # If the file already has an extension, try it directly.
     _, ext = os.path.splitext(name)
     if ext:
+        loose = archive.resolve_loose(name)
+        if loose is not None:
+            return loose
         for prefix in _search_paths():
             candidate = os.path.join(prefix, name) if prefix else name
             if os.path.isfile(candidate):
                 return candidate
+        archive.log_missing_asset("audio", name)
         return None
 
     # No extension — try each audio extension.
     for try_ext in _AUDIO_EXTENSIONS:
         full = name + try_ext
+        loose = archive.resolve_loose(full)
+        if loose is not None:
+            return loose
         for prefix in _search_paths():
             candidate = os.path.join(prefix, full) if prefix else full
             if os.path.isfile(candidate):
                 return candidate
+    archive.log_missing_asset("audio", name)
     return None
 
 

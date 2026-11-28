@@ -15,10 +15,11 @@ tests/
 # Extracted RGSS3 helpfile (large reference)
 .tmp/
 
-# Per-game / extracted scripts & transpiled output
+# Per-game / extracted scripts, transpiled output, and portable RTP cache
 /scripts/
 /game_data/
 .snakeoil/
+/.rtp/
 
 # Runtime artifacts
 crash.log

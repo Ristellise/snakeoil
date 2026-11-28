@@ -32,12 +32,16 @@ _ttf_initialized = False
 # Cache of opened TTF fonts: (name, size, bold, italic) -> sdl2.ext.Font
 _font_cache: dict[tuple, Any] = {}
 
-# Search paths for font files (Windows Fonts dir + game Fonts folder).
+# Search paths for font files (game Fonts, RTP Fonts, Windows/Linux system Fonts).
 def _font_search_paths() -> list[str]:
     from engine.rgss import archive
+
     game_dir = archive.get_game_dir()
+    rtp_dir = archive.get_rtp_dir()
     return [
         os.path.join(game_dir, "Fonts") if game_dir else "",
+        os.path.join(rtp_dir, "Fonts", "VLGothic") if rtp_dir else "",
+        os.path.join(rtp_dir, "Fonts") if rtp_dir else "",
         "Fonts",
         os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts"),
         "/usr/share/fonts/koruri",
@@ -55,30 +59,36 @@ def _ensure_ttf() -> None:
         _ttf_initialized = True
 
 
+_FONT_ALIASES: dict[str, str] = {
+    "vl gothic": "VL-Gothic-Regular",
+    "vl pgothic": "VL-PGothic-Regular",
+}
+
+
 def _resolve_font_file(name: str) -> str | None:
     """Find a font file for *name* on disk.
 
     Tries exact match, then common extensions (``.ttf``, ``.ttc``, ``.otf``),
     case-insensitively, in each search path.
     """
-    for d in _font_search_paths():
-        if not os.path.isdir(d):
-            continue
-        # Exact match
-        cand = os.path.join(d, name)
-        if os.path.isfile(cand):
-            return cand
-        # Try extensions
-        for ext in (".ttf", ".ttc", ".otf", ".fon"):
-            cand = os.path.join(d, name + ext)
+    mapped = _FONT_ALIASES.get(name.strip().lower(), name)
+    candidates = [mapped] if mapped == name else [name, mapped]
+    for q in candidates:
+        for d in _font_search_paths():
+            if not os.path.isdir(d):
+                continue
+            cand = os.path.join(d, q)
             if os.path.isfile(cand):
                 return cand
-        # Case-insensitive search
-        target = name.lower()
-        for fn in os.listdir(d):
-            base = os.path.splitext(fn)[0]
-            if base.lower() == target:
-                return os.path.join(d, fn)
+            for ext in (".ttf", ".ttc", ".otf", ".fon"):
+                cand = os.path.join(d, q + ext)
+                if os.path.isfile(cand):
+                    return cand
+            target = q.lower()
+            for fn in os.listdir(d):
+                base = os.path.splitext(fn)[0]
+                if base.lower() == target:
+                    return os.path.join(d, fn)
     return None
 
 
@@ -339,6 +349,9 @@ class Font(metaclass=RubyClassMeta):
                         return font
                 except Exception:
                     pass
+        from engine.rgss import archive
+
+        archive.log_missing_asset("font", str(names))
         return None
 
 

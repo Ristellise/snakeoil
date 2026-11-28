@@ -204,16 +204,20 @@ class Bitmap:
                 if surface is not None:
                     return surface
 
-        # Fallback: loose files in game dir and CWD.
-        game_dir = archive.get_game_dir()
+        # Fallback: loose files in game dir, RTP dir, and CWD.
         for name in names_to_try:
-            for base in (game_dir, ""):
-                candidate = os.path.join(base, name) if base else name
-                if os.path.isfile(candidate):
-                    try:
-                        return sdl2.ext.load_image(candidate)
-                    except Exception:
-                        pass
+            loose = archive.resolve_loose(name)
+            if loose is not None:
+                try:
+                    return sdl2.ext.load_image(loose)
+                except Exception:
+                    pass
+            if os.path.isfile(name):
+                try:
+                    return sdl2.ext.load_image(name)
+                except Exception:
+                    pass
+        archive.log_missing_asset("image", path)
         return None
 
     def width(self) -> int:
@@ -872,6 +876,51 @@ class Tilemap(Renderable):
         self._flash_data = None
         self._flags = None
 
+    _FLOOR_AUTOTILE = (
+        ((2, 4), (1, 4), (2, 3), (1, 3)), ((2, 0), (1, 4), (2, 3), (1, 3)),
+        ((2, 4), (3, 0), (2, 3), (1, 3)), ((2, 0), (3, 0), (2, 3), (1, 3)),
+        ((2, 4), (1, 4), (2, 3), (3, 1)), ((2, 0), (1, 4), (2, 3), (3, 1)),
+        ((2, 4), (3, 0), (2, 3), (3, 1)), ((2, 0), (3, 0), (2, 3), (3, 1)),
+        ((2, 4), (1, 4), (2, 1), (1, 3)), ((2, 0), (1, 4), (2, 1), (1, 3)),
+        ((2, 4), (3, 0), (2, 1), (1, 3)), ((2, 0), (3, 0), (2, 1), (1, 3)),
+        ((2, 4), (1, 4), (2, 1), (3, 1)), ((2, 0), (1, 4), (2, 1), (3, 1)),
+        ((2, 4), (3, 0), (2, 1), (3, 1)), ((2, 0), (3, 0), (2, 1), (3, 1)),
+        ((0, 4), (1, 4), (0, 3), (1, 3)), ((0, 4), (3, 0), (0, 3), (1, 3)),
+        ((0, 4), (1, 4), (0, 3), (3, 1)), ((0, 4), (3, 0), (0, 3), (3, 1)),
+        ((2, 2), (1, 2), (2, 3), (1, 3)), ((2, 2), (1, 2), (2, 3), (3, 1)),
+        ((2, 2), (1, 2), (2, 1), (1, 3)), ((2, 2), (1, 2), (2, 1), (3, 1)),
+        ((2, 4), (3, 4), (2, 3), (3, 3)), ((2, 4), (3, 4), (2, 1), (3, 3)),
+        ((2, 0), (3, 4), (2, 3), (3, 3)), ((2, 0), (3, 4), (2, 1), (3, 3)),
+        ((2, 4), (1, 4), (2, 5), (1, 5)), ((2, 0), (1, 4), (2, 5), (1, 5)),
+        ((2, 4), (3, 0), (2, 5), (1, 5)), ((2, 0), (3, 0), (2, 5), (1, 5)),
+        ((0, 4), (3, 4), (0, 3), (3, 3)), ((2, 2), (1, 2), (2, 5), (1, 5)),
+        ((0, 2), (1, 2), (0, 3), (1, 3)), ((0, 2), (1, 2), (0, 3), (3, 1)),
+        ((2, 2), (3, 2), (2, 3), (3, 3)), ((2, 2), (3, 2), (2, 1), (3, 3)),
+        ((2, 4), (3, 4), (2, 5), (3, 5)), ((2, 0), (3, 4), (2, 5), (3, 5)),
+        ((0, 4), (1, 4), (0, 5), (1, 5)), ((0, 4), (3, 0), (0, 5), (1, 5)),
+        ((0, 2), (3, 2), (0, 3), (3, 3)), ((0, 2), (1, 2), (0, 5), (1, 5)),
+        ((0, 4), (3, 4), (0, 5), (3, 5)), ((2, 2), (3, 2), (2, 5), (3, 5)),
+        ((0, 2), (3, 2), (0, 5), (3, 5)), ((0, 0), (1, 0), (0, 1), (1, 1)),
+    )
+
+    _WALL_AUTOTILE = (
+        ((2, 2), (1, 2), (2, 1), (1, 1)), ((0, 2), (1, 2), (0, 1), (1, 1)),
+        ((2, 0), (1, 0), (2, 1), (1, 1)), ((0, 0), (1, 0), (0, 1), (1, 1)),
+        ((2, 2), (3, 2), (2, 1), (3, 1)), ((0, 2), (3, 2), (0, 1), (3, 1)),
+        ((2, 0), (3, 0), (2, 1), (3, 1)), ((0, 0), (3, 0), (0, 1), (3, 1)),
+        ((2, 2), (1, 2), (2, 3), (1, 3)), ((0, 2), (1, 2), (0, 3), (1, 3)),
+        ((2, 0), (1, 0), (2, 3), (1, 3)), ((0, 0), (1, 0), (0, 3), (1, 3)),
+        ((2, 2), (3, 2), (2, 3), (3, 3)), ((0, 2), (3, 2), (0, 3), (3, 3)),
+        ((2, 0), (3, 0), (2, 3), (3, 3)), ((0, 0), (3, 0), (0, 3), (3, 3)),
+    )
+
+    _WATERFALL_AUTOTILE = (
+        ((2, 0), (1, 0), (2, 1), (1, 1)),
+        ((0, 0), (1, 0), (0, 1), (1, 1)),
+        ((2, 0), (3, 0), (2, 1), (3, 1)),
+        ((0, 0), (3, 0), (0, 1), (3, 1)),
+    )
+
     def render(self, renderer: Any) -> None:
         if not self._visible or self._disposed or self._map_data is None:
             return
@@ -893,6 +942,7 @@ class Tilemap(Renderable):
         end_tx = min(mw, (ox + sw) // 32 + 2)
         start_ty = max(0, oy // 32)
         end_ty = min(mh, (oy + sh) // 32 + 2)
+        anim_frame = (int(Graphics._props.get("frame_count", 0)) // 30) % 3
 
         bitmaps = self._bitmaps
         for z in (0, 1, 2):
@@ -903,64 +953,113 @@ class Tilemap(Renderable):
                     if tid <= 0:
                         continue
                     dx = vx + tx * 32 - ox
-                    sheet_idx, sx, sy = self._resolve_tile_src(tid)
-                    if sheet_idx < 0 or sheet_idx >= len(bitmaps):
-                        continue
-                    bmp = bitmaps[sheet_idx]
-                    if bmp is None or bmp.disposed():
-                        continue
-                    tex = bmp.get_texture(renderer)
-                    if not tex:
-                        continue
-                    sdl2.SDL_SetTextureAlphaMod(tex.tx, 255)
-                    sdl2.SDL_SetTextureBlendMode(tex.tx, sdl2.SDL_BLENDMODE_BLEND)
-                    renderer.copy(
-                        tex,
-                        srcrect=(sx, sy, 32, 32),
-                        dstrect=(dx, dy, 32, 32),
-                    )
+                    if tid < 2048:
+                        sheet_idx, sx, sy = self._resolve_normal_tile(tid)
+                        if sheet_idx < 0 or sheet_idx >= len(bitmaps):
+                            continue
+                        bmp = bitmaps[sheet_idx]
+                        if bmp is None or bmp.disposed():
+                            continue
+                        tex = bmp.get_texture(renderer)
+                        if not tex:
+                            continue
+                        sdl2.SDL_SetTextureAlphaMod(tex.tx, 255)
+                        sdl2.SDL_SetTextureBlendMode(tex.tx, sdl2.SDL_BLENDMODE_BLEND)
+                        renderer.copy(
+                            tex,
+                            srcrect=(sx, sy, 32, 32),
+                            dstrect=(dx, dy, 32, 32),
+                        )
+                    else:
+                        sheet_idx, bx, by, table, pat = self._resolve_autotile(
+                            tid, anim_frame
+                        )
+                        if sheet_idx < 0 or sheet_idx >= len(bitmaps):
+                            continue
+                        bmp = bitmaps[sheet_idx]
+                        if bmp is None or bmp.disposed():
+                            continue
+                        tex = bmp.get_texture(renderer)
+                        if not tex:
+                            continue
+                        sdl2.SDL_SetTextureAlphaMod(tex.tx, 255)
+                        sdl2.SDL_SetTextureBlendMode(tex.tx, sdl2.SDL_BLENDMODE_BLEND)
+                        q = table[pat % len(table)]
+                        renderer.copy(tex, srcrect=(bx + q[0][0] * 16, by + q[0][1] * 16, 16, 16), dstrect=(dx, dy, 16, 16))
+                        renderer.copy(tex, srcrect=(bx + q[1][0] * 16, by + q[1][1] * 16, 16, 16), dstrect=(dx + 16, dy, 16, 16))
+                        renderer.copy(tex, srcrect=(bx + q[2][0] * 16, by + q[2][1] * 16, 16, 16), dstrect=(dx, dy + 16, 16, 16))
+                        renderer.copy(tex, srcrect=(bx + q[3][0] * 16, by + q[3][1] * 16, 16, 16), dstrect=(dx + 16, dy + 16, 16, 16))
 
     @staticmethod
-    def _resolve_tile_src(tid: int) -> tuple[int, int, int]:
-        """Map an RGSS3 tile ID to ``(bitmap_index, src_x, src_y)``."""
+    def _resolve_normal_tile(tid: int) -> tuple[int, int, int]:
+        """Map a non-autotile RGSS3 tile ID (`B`..`E` or `A5`) to ``(sheet, sx, sy)``."""
         if 1 <= tid < 1024:
-            # B, C, D, E sheets (indices 5..8)
             sheet = 5 + tid // 256
             sx = (tid // 128 % 2 * 8 + tid % 8) * 32
             sy = (tid % 256 // 8 % 16) * 32
             return (sheet, sx, sy)
         if 1536 <= tid < 1664:
-            # A5 sheet (index 4)
             sub = tid - 1536
             return (4, (sub % 8) * 32, (sub // 8) * 32)
-        if tid >= 2048:
-            kind = (tid - 2048) // 48
-            if kind < 16:
-                # A1 sheet (index 0)
-                col = (kind // 2) % 4 * 2 + (kind % 2)
-                row = (kind // 8) * 2
-                return (0, col * 64 + 16, row * 96 + 48)
-            if kind < 48:
-                # A2 sheet (index 1): 8x4 blocks of 64x96
-                k = kind - 16
-                bx = (k % 8) * 64
-                by = (k // 8) * 96
-                return (1, bx + 16, by + 48)
-            if kind < 80:
-                # A3 sheet (index 2): 8x4 blocks of 64x64
-                k = kind - 48
-                bx = (k % 8) * 64
-                by = (k // 8) * 64
-                return (2, bx + 16, by + 16)
-            if kind < 128:
-                # A4 sheet (index 3): 8x6 blocks (even rows 64x96, odd rows 64x64)
-                k = kind - 80
-                col = k % 8
-                row = k // 8
-                bx = col * 64
-                by = (row // 2) * 160 + (96 if row % 2 else 0)
-                return (3, bx + 16, by + (48 if row % 2 == 0 else 16))
         return (-1, 0, 0)
+
+    @classmethod
+    def _resolve_autotile(
+        cls, tid: int, anim_frame: int = 0
+    ) -> tuple[int, int, int, tuple, int]:
+        """Map an RGSS3 autotile ID (`>= 2048`) to ``(sheet, bx, by, table, pattern)``."""
+        kind, pat = divmod(tid - 2048, 48)
+        if kind < 16:
+            # A1 sheet (index 0): water, animated water, waterfalls
+            if kind in (0, 1, 2, 3):
+                # Animated water / deep water / lotus
+                if kind == 0:
+                    bx, by = anim_frame * 64, 0
+                elif kind == 1:
+                    bx, by = anim_frame * 64, 96
+                elif kind == 2:
+                    bx, by = 192, 0
+                else:
+                    bx, by = 192, 96
+                return (0, bx, by, cls._FLOOR_AUTOTILE, pat)
+            pair = (kind - 4) // 2
+            is_waterfall = (kind % 2) == 1
+            group_x = 256 if pair in (2, 3, 5) else 0
+            band_y = (1 + (pair // 2)) * 96 if pair < 4 else (2 + pair - 4) * 96
+            # Standard A1 layout for kinds 4..15:
+            # (4,5)->(0,192)/(192,192), (6,7)->(0,288)/(192,288),
+            # (8,9)->(256,0)/(448,0), (10,11)->(256,96)/(448,96),
+            # (12,13)->(256,192)/(448,192), (14,15)->(256,288)/(448,288)
+            a1_pos = (
+                (0, 192), (192, 192),
+                (0, 288), (192, 288),
+                (256, 0), (448, 0),
+                (256, 96), (448, 96),
+                (256, 192), (448, 192),
+                (256, 288), (448, 288),
+            )
+            bx, by = a1_pos[kind - 4]
+            if is_waterfall:
+                return (0, bx, by + (anim_frame % 3) * 32, cls._WATERFALL_AUTOTILE, pat)
+            return (0, bx + anim_frame * 64, by, cls._FLOOR_AUTOTILE, pat)
+        if kind < 48:
+            # A2 sheet (index 1): 8x4 blocks of 64x96
+            k = kind - 16
+            return (1, (k % 8) * 64, (k // 8) * 96, cls._FLOOR_AUTOTILE, pat)
+        if kind < 80:
+            # A3 sheet (index 2): 8x4 blocks of 64x64 walls/roofs
+            k = kind - 48
+            return (2, (k % 8) * 64, (k // 8) * 64, cls._WALL_AUTOTILE, pat)
+        if kind < 128:
+            # A4 sheet (index 3): 8x6 blocks (even rows 64x96 ceiling, odd rows 64x64 wall)
+            k = kind - 80
+            col = k % 8
+            row = k // 8
+            bx = col * 64
+            by = (row // 2) * 160 + (96 if row % 2 else 0)
+            tbl = cls._WALL_AUTOTILE if (row % 2) else cls._FLOOR_AUTOTILE
+            return (3, bx, by, tbl, pat)
+        return (-1, 0, 0, cls._FLOOR_AUTOTILE, 0)
 
 
 class Window(Renderable):

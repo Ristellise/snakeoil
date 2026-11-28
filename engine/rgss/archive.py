@@ -192,15 +192,23 @@ class RGSSArchive:
 
 _archive: RGSSArchive | None = None
 _game_dir: str = ""
+_rtp_dir: str = ""
 
 
 def init(game_dir: str) -> None:
-    """Discover and open the ``.rgss3a`` in *game_dir*.
+    """Discover and open the ``.rgss3a`` in *game_dir* (and attach RTP if needed).
 
     If no archive is found, the engine falls back to loose files only.
     """
-    global _archive, _game_dir
+    global _archive, _game_dir, _rtp_dir
+    _archive = None
     _game_dir = game_dir
+
+    from .rtp import ensure_rtp
+
+    rtp = ensure_rtp(game_dir)
+    if rtp:
+        _rtp_dir = rtp
 
     for fname in os.listdir(game_dir):
         if fname.lower().endswith(".rgss3a"):
@@ -216,6 +224,10 @@ def get_game_dir() -> str:
     return _game_dir
 
 
+def get_rtp_dir() -> str:
+    return _rtp_dir
+
+
 def read(name: str) -> bytes | None:
     """Read a file from the archive by its internal path (e.g. ``Data/Actors.rvdata2``)."""
     if _archive is None:
@@ -229,20 +241,15 @@ def contains(name: str) -> bool:
     return _archive.contains(name)
 
 
-def resolve_loose(name: str) -> str | None:
-    """Find a loose file in the game directory (case-insensitive on Linux).
-
-    Tries ``game_dir/name`` and falls back to case-insensitive component walk.
-    """
-    if not _game_dir:
+def _walk_case_insensitive(root_dir: str, norm_rel: str) -> str | None:
+    """Resolve *norm_rel* inside *root_dir* case-insensitively."""
+    if not root_dir:
         return None
-    norm = name.replace("\\", "/").lstrip("/")
-    candidate = os.path.join(_game_dir, norm)
+    candidate = os.path.join(root_dir, norm_rel)
     if os.path.isfile(candidate):
         return candidate
-    # Case-insensitive walk for Linux filesystems
-    curr = _game_dir
-    for part in norm.split("/"):
+    curr = root_dir
+    for part in norm_rel.split("/"):
         if not os.path.isdir(curr):
             return None
         exact = os.path.join(curr, part)
@@ -264,9 +271,48 @@ def resolve_loose(name: str) -> str | None:
     return curr if os.path.isfile(curr) else None
 
 
+def resolve_loose(name: str) -> str | None:
+    """Find a loose file in the game directory or RTP directory (case-insensitive)."""
+    norm = name.replace("\\", "/").lstrip("/")
+    for root in (_game_dir, _rtp_dir):
+        if root:
+            found = _walk_case_insensitive(root, norm)
+            if found is not None:
+                return found
+    return None
+
+
 def open_loose(name: str) -> Any | None:
     """Open a loose file from the game directory. Returns a file object or ``None``."""
     path = resolve_loose(name)
     if path is not None:
         return open(path, "rb")
     return None
+
+
+_logged_missing: set[tuple[str, str]] = set()
+
+
+def log_missing_asset(kind: str, path: str) -> None:
+    """Log a missed asset load once per unique ``(kind, path)`` to stderr and ``debug_stub.log``."""
+    import sys
+    import time
+
+    norm = str(path).replace("\\", "/")
+    if not norm:
+        return
+    key = (kind, norm)
+    if key in _logged_missing:
+        return
+    _logged_missing.add(key)
+    msg = f"[Asset] Missing {kind}: {norm}"
+    print(msg, file=sys.stderr, flush=True)
+    try:
+        from engine.debug_stub import _LOG_PATH
+
+        if _LOG_PATH.exists():
+            ts = time.strftime("%H:%M:%S")
+            with _LOG_PATH.open("a", encoding="utf-8") as f:
+                f.write(f"[{ts}] {msg}\n")
+    except Exception:
+        pass

@@ -4,19 +4,15 @@ import sys
 # Ensure we can import our engine
 sys.path.append(os.getcwd())
 
-_NO_WINDOW_FLAGS = {"-h", "--help", "--list-games", "--transpile-only"}
-if not (_NO_WINDOW_FLAGS & set(sys.argv[1:])):
-    import engine.core as RGSS
+
+def load_scripts(scripts_dir: str = "game_data", load_state_path: str | None = None):
     import engine.core as core
     import engine.ruby as ruby
     import engine.rgss as rgss
     import engine.builtin as builtin
     import engine.crash_log as crash_log
-    from engine.debug_stub import reset_log as reset_stub_log
     from engine.win32 import Win32API
 
-
-def load_scripts(scripts_dir: str = "game_data", load_state_path: str | None = None):
     if not os.path.exists(scripts_dir):
         print(f"Directory {scripts_dir} not found.")
         return
@@ -342,11 +338,8 @@ def _prepare_game_scripts(game_dir: str, rebuild: bool = False, explicit_game: b
         return py_dir
 
     # Read Scripts.rvdata2 / Scripts.rvdata / Scripts.rxdata from archive or loose Data/
-    import importlib.util
+    from engine.rgss import archive as arch_mod
 
-    spec = importlib.util.spec_from_file_location(" _arch", "engine/rgss/archive.py")
-    arch_mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(arch_mod)
     arch_mod.init(game_dir)
 
     raw_scripts = None
@@ -433,12 +426,23 @@ def _build_parser():
         metavar="FILE",
         help="Boot directly into Scene_Map from a saved crash_state.bin snapshot",
     )
+    p.add_argument(
+        "--download-rtp",
+        action="store_true",
+        help="Download and unpack the RPG Maker VX Ace RTP into the user cache and exit",
+    )
     return p
 
 
 def main():
     parser = _build_parser()
     args = parser.parse_args()
+
+    if args.download_rtp:
+        from engine.rgss.rtp import ensure_rtp
+
+        ensure_rtp(force_download=True)
+        return
 
     if args.list_games:
         games = _discover_games()
@@ -452,6 +456,13 @@ def main():
 
     raw_game = args.game_flag or args.game_path
     game_dir = _resolve_game_dir(raw_game)
+
+    # Ensure RTP is downloaded/cached before opening the SDL2 window
+    if game_dir:
+        from engine.rgss.rtp import ensure_rtp
+
+        ensure_rtp(game_dir)
+
     scripts_dir = _prepare_game_scripts(
         game_dir, rebuild=args.rebuild, explicit_game=bool(raw_game)
     )
@@ -459,6 +470,10 @@ def main():
     if args.transpile_only:
         print(f"[SnakeOil] Scripts ready at: {scripts_dir}")
         return
+
+    import engine.core  # opens SDL2 window & renderer
+    import engine.crash_log as crash_log
+    from engine.debug_stub import reset_log as reset_stub_log
 
     print("SnakeOil Engine Starting...")
     crash_log.start_log()
@@ -481,14 +496,6 @@ def main():
 
     # Load all transpiled scripts and run the game loop.
     load_scripts(scripts_dir=scripts_dir, load_state_path=args.load_state)
-    from engine.core import audio
-    audio.init()
-
-    # Load all transpiled scripts. The last script (381_Main.py) calls
-    # ``rgss_main(SceneManager.run)``, which runs the entire game loop.
-    # ``rgss_main`` exits the process on crash or normal completion, so
-    # there is no separate game loop here.
-    load_scripts()
 
 
 if __name__ == "__main__":

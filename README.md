@@ -24,7 +24,7 @@ uv sync
 
 ### 2. Run a Game
 
-Pass any RPG Maker game folder, `.rgss3a` archive, or `Game.exe` path. On first run, SnakeOil automatically extracts `Data/Scripts.rvdata2`, transpiles the Ruby scripts into `<game_dir>/.snakeoil/`, and launches the game:
+Pass any RPG Maker game folder, `.rgss3a` archive, or `Game.exe` path. On first run, SnakeOil automatically extracts `Data/Scripts.rvdata2`, transpiles the Ruby scripts into `<game_dir>/.snakeoil/`, downloads and unpacks the RPG Maker VX Ace RTP into `.rtp/RPGVXAce/` if the game's `Game.ini` requires it, and launches the game:
 
 ```bash
 # Run a game folder or archive (drag-and-drop supported)
@@ -32,6 +32,9 @@ Pass any RPG Maker game folder, `.rgss3a` archive, or `Game.exe` path. On first 
 
 # Force re-extraction and re-transpilation of scripts
 .venv/bin/python main.py "/path/to/My Game" --rebuild
+
+# Pre-download and unpack the RPGVXAce RTP into .rtp/RPGVXAce
+.venv/bin/python main.py --download-rtp
 
 # Extract and transpile only (without opening a window)
 .venv/bin/python main.py "/path/to/My Game" --transpile-only

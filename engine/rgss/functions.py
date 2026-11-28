@@ -491,7 +491,7 @@ def load_data(filename: str) -> Any:
             print(f"Failed to load data {filename}: {e}")
             return None
 
-    print(f"Failed to load data {filename}: file not found")
+    archive.log_missing_asset("data", str(filename))
     return None
 
 
