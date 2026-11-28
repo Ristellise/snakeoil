@@ -455,7 +455,9 @@ class Graphics(metaclass=_GraphicsMeta):
             sdl2.SDL_FreeSurface(surf_ptr)
 
     @staticmethod
-    def render_offscreen_png(width: int, height: int, path: str) -> None:
+    def render_offscreen_png(
+        width: int, height: int, path: str, quiet: bool = False
+    ) -> None:
         """Render all live elements onto an offscreen ``width x height`` target and save PNG."""
         import os
         import sys
@@ -526,11 +528,12 @@ class Graphics(metaclass=_GraphicsMeta):
                     if parent:
                         os.makedirs(parent, exist_ok=True)
                     sdlimage.IMG_SavePNG(surf_ptr, path.encode("utf-8"))
-                    print(
-                        f"[SnakeOil] Full map ({w}x{h}) saved: {path}",
-                        file=sys.stderr,
-                        flush=True,
-                    )
+                    if not quiet:
+                        print(
+                            f"[SnakeOil] Full map ({w}x{h}) saved: {path}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
                 finally:
                     sdl2.SDL_FreeSurface(surf_ptr)
         finally:

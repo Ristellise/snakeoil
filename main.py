@@ -214,14 +214,65 @@ def load_scripts(
         sys.exit(1)
 
     if render_map_spec is not None:
-        map_id, out_png = render_map_spec
+        map_target, out_dest = render_map_spec
         dm = shared_namespace["DataManager"]
         dm.init()
         dm.setup_new_game()
+
+        if map_target == "all":
+            os.makedirs(out_dest, exist_ok=True)
+            map_infos = ruby.g.data_mapinfos
+            map_ids = sorted(int(k) for k in map_infos.keys())
+            total = len(map_ids)
+            ok_count = 0
+            failures: list[tuple[int, str]] = []
+            ruby.g.game_player._transparent = True
+            for idx, mid in enumerate(map_ids, 1):
+                info = map_infos[mid]
+                raw_name = str(info.name()) if info is not None else ""
+                safe_name = "".join(
+                    c if c.isalnum() or c in "._-" else "_" for c in raw_name
+                ).strip("_") or "Map"
+                out_png = os.path.join(out_dest, f"{mid:03d}_{safe_name}.png")
+                try:
+                    ruby.g.game_map.setup(mid)
+                    mw = int(ruby.g.game_map.width()) * 32
+                    mh = int(ruby.g.game_map.height()) * 32
+                    ruby.g.game_map._display_x = 0.0
+                    ruby.g.game_map._display_y = 0.0
+                    spriteset = shared_namespace["Spriteset_Map"]()
+                    spriteset.update()
+                    core.Graphics.render_offscreen_png(mw, mh, out_png, quiet=True)
+                    spriteset.dispose()
+                    ok_count += 1
+                except Exception as exc:
+                    failures.append((mid, str(exc)))
+                finally:
+                    for el in list(core._state._elements):
+                        try:
+                            el.dispose()
+                        except Exception:
+                            pass
+                    core._state._elements.clear()
+                if idx % 25 == 0 or idx == total:
+                    print(
+                        f"\r[RenderMap] Rendered {idx}/{total} maps -> {out_dest}",
+                        end="",
+                        flush=True,
+                    )
+            print(flush=True)
+            print(
+                f"[RenderMap] Done: {ok_count}/{total} maps saved to {out_dest}"
+                + (f" ({len(failures)} failed)" if failures else "")
+            )
+            for f_mid, f_err in failures[:20]:
+                print(f"  [!] Map {f_mid:03d}: {f_err}", file=sys.stderr)
+            return
+
+        map_id = int(map_target)
         ruby.g.game_map.setup(map_id)
         mw = int(ruby.g.game_map.width()) * 32
         mh = int(ruby.g.game_map.height()) * 32
-        # Hide player sprite if not explicitly placed, or place off-map unless teleport_spec is given
         if teleport_spec is not None:
             _, tx, ty, tdir = teleport_spec
             ruby.g.game_player.moveto(tx, ty)
@@ -232,7 +283,7 @@ def load_scripts(
         ruby.g.game_map._display_y = 0.0
         spriteset = shared_namespace["Spriteset_Map"]()
         spriteset.update()
-        core.Graphics.render_offscreen_png(mw, mh, out_png)
+        core.Graphics.render_offscreen_png(mw, mh, out_dest)
         spriteset.dispose()
         return
 
@@ -486,9 +537,9 @@ def _build_parser():
     p.add_argument(
         "--render-map",
         nargs="+",
-        metavar=("MAP_ID", "OUT_PNG"),
+        metavar=("MAP_ID_OR_ALL", "OUT_PATH"),
         default=None,
-        help="Render an entire map (1:1 full pixel size) to PNG and exit (e.g. --render-map 2 map002.png)",
+        help="Render one map or 'all' maps (1:1 full pixel size) to PNG(s) and exit (e.g. --render-map all .tmp/baseline_maps)",
     )
     p.add_argument(
         "--teleport",
@@ -555,15 +606,21 @@ def main():
         set_tas(TASPlayer(args.tas))
         print(f"WINPID {os.getpid()}", flush=True)
 
-    # Initialize the audio engine (SDL_mixer).
-    from engine.core import audio
-    audio.init()
+    # Initialize the audio engine (SDL_mixer) unless batch-rendering maps.
+    if not args.render_map:
+        from engine.core import audio
+        audio.init()
 
     render_map_spec = None
     if args.render_map:
-        mid = int(args.render_map[0])
-        out_p = args.render_map[1] if len(args.render_map) > 1 else f"map_{mid:03d}.png"
-        render_map_spec = (mid, out_p)
+        raw_target = args.render_map[0].strip()
+        if raw_target.lower() == "all":
+            out_p = args.render_map[1] if len(args.render_map) > 1 else ".tmp/baseline_maps"
+            render_map_spec = ("all", out_p)
+        else:
+            mid = int(raw_target)
+            out_p = args.render_map[1] if len(args.render_map) > 1 else f"map_{mid:03d}.png"
+            render_map_spec = (mid, out_p)
 
     teleport_spec = None
     if args.teleport:
