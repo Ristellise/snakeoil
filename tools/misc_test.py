@@ -1038,6 +1038,133 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         self.assertEqual(se1.status(), 1)
         self.assertFalse(se1.success_is())
 
+        # 7. Legacy RGSS integer button codes in Input (event command 111 type 11)
+        from engine.core.input import Input
+
+        self.assertEqual(Input._normalize(2), "DOWN")
+        self.assertEqual(Input._normalize(4), "LEFT")
+        self.assertEqual(Input._normalize(6), "RIGHT")
+        self.assertEqual(Input._normalize(8), "UP")
+        self.assertEqual(Input._normalize(11), "A")
+        self.assertEqual(Input._normalize(12), "B")
+        self.assertEqual(Input._normalize(13), "C")
+        self.assertEqual(Input._normalize(17), "L")
+        self.assertEqual(Input._normalize(18), "R")
+        self.assertEqual(Input._normalize(21), "SHIFT")
+        self.assertEqual(Input._normalize(29), "F9")
+        Input.reset_state()
+        try:
+            Input._apply_and_record_symbols({"UP"})
+            self.assertTrue(Input.press_is(8))
+            self.assertTrue(Input.trigger_is(8))
+            self.assertTrue(Input.repeat_is(8))
+            self.assertFalse(Input.press_is(2))
+        finally:
+            Input.reset_state()
+
+        # 8. Post-test begin..end while/until vs pre-test modifier loops
+        out4 = transpile(
+            "class Interp\n"
+            "  def rewind_loop(indents, start)\n"
+            "    idx = start\n"
+            "    target = indents[idx]\n"
+            "    begin\n"
+            "      idx -= 1\n"
+            "    end until indents[idx] == target\n"
+            "    idx\n"
+            "  end\n"
+            "end\n"
+            "r_413 = Interp.new.rewind_loop([0, 1, 1, 0], 3)\n"
+            "dw = 0\n"
+            "begin\n"
+            "  dw += 1\n"
+            "end while false\n"
+            "du = 0\n"
+            "begin\n"
+            "  du += 1\n"
+            "  next if du == 1\n"
+            "end until du >= 2\n"
+            "pre_w = 0\n"
+            "pre_w += 1 while false\n"
+            "pre_u = 0\n"
+            "pre_u += 1 until true\n"
+        )
+        ns4 = exec_namespace()
+        exec(out4, ns4)
+        self.assertEqual(ns4["r_413"], 0)
+        self.assertEqual(ns4["dw"], 1)
+        self.assertEqual(ns4["du"], 2)
+        self.assertEqual(ns4["pre_w"], 0)
+        self.assertEqual(ns4["pre_u"], 0)
+
+        # 9. Renderable#set_viewport / Window / Plane super() setter dispatch
+        from engine.core.renderables import Plane, Renderable, Viewport, Window
+
+        out5 = transpile(
+            "class SubWin < Window\n"
+            "  def viewport=(v)\n"
+            "    super(v)\n"
+            "    @seen_vp = v\n"
+            "  end\n"
+            "  def seen_vp; @seen_vp; end\n"
+            "end\n"
+            "w = SubWin.new(0, 0, 100, 50)\n"
+            "vp = Viewport.new(0, 0, 64, 64)\n"
+            "w.viewport = vp\n"
+            "res_vp = w.viewport\n"
+            "res_seen = w.seen_vp\n"
+            "w.dispose\n"
+            "vp.dispose\n"
+        )
+        ns5 = exec_namespace()
+        ns5["Window"] = Window
+        ns5["Viewport"] = Viewport
+        ns5["_RGSS"].Window = Window
+        ns5["_RGSS"].Viewport = Viewport
+        exec(out5, ns5)
+        self.assertIs(ns5["res_vp"](), ns5["vp"])
+        self.assertIs(ns5["res_seen"](), ns5["vp"])
+        self.assertTrue(hasattr(Renderable, "set_viewport"))
+        self.assertTrue(hasattr(Plane, "set_bitmap"))
+        self.assertTrue(hasattr(Window, "set_windowskin"))
+
+        # 10. _make_callable (_C / _CallableBool / _CallableNone) Marshal roundtrip
+        #     + load_crash_state reading from a .tar.gz crash bundle
+        import io
+        import tarfile
+        import tempfile
+        from engine.rgss.functions import _make_callable, load_crash_state
+        from engine.ruby import Marshal, g
+
+        c_int = _make_callable(42)
+        c_str = _make_callable(ruby.RubyString("hero"))
+        c_bool = _make_callable(True)
+        c_none = _make_callable(None)
+        payload = ruby.Hash({"i": c_int, "s": c_str, "b": c_bool, "n": c_none})
+        buf = io.BytesIO()
+        Marshal.dump(payload, buf)
+        loaded = Marshal.load(io.BytesIO(buf.getvalue()))
+        self.assertEqual(loaded["i"], 42)
+        self.assertEqual(str(loaded["s"]), "hero")
+        self.assertIs(loaded["b"], True)
+        self.assertIsNone(loaded["n"])
+
+        with tempfile.TemporaryDirectory() as td:
+            tar_path = os.path.join(td, "crash_test.tar.gz")
+            state_buf = io.BytesIO()
+            Marshal.dump(ruby.Hash({"_test_bundle_key": 777}), state_buf)
+            state_bytes = state_buf.getvalue()
+            with tarfile.open(tar_path, "w:gz") as tf:
+                ti = tarfile.TarInfo("crash_state.bin")
+                ti.size = len(state_bytes)
+                tf.addfile(ti, io.BytesIO(state_bytes))
+            try:
+                self.assertTrue(load_crash_state(tar_path, {}))
+                self.assertEqual(getattr(g, "_test_bundle_key", None), 777)
+            finally:
+                if hasattr(g, "_test_bundle_key"):
+                    delattr(g, "_test_bundle_key")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

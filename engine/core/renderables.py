@@ -788,8 +788,12 @@ class Renderable(RubyObject, metaclass=RubyClassMeta):
             _state._elements.remove(self)
 
     # Explicit set_ methods for the standard RGSS attributes. Scripts override
-    # ``def x=``/``def y=``/etc. and call ``super``; without these, ``super().set_x(n)``
-    # fails because the engine uses __setattr__ (not set_ methods) for assignment.
+    # ``def x=``/``def y=``/``def viewport=``/etc. and call ``super``; without
+    # these, ``super().set_viewport(v)`` fails because the engine uses
+    # __setattr__ (not set_ methods) for assignment.
+    def set_viewport(self, value: Any) -> None:
+        object.__setattr__(self, "_viewport", value)
+
     def set_x(self, value: Any) -> None:
         object.__setattr__(self, "_x", value)
 
@@ -1184,6 +1188,27 @@ class Plane(Renderable):
         self.blend_type = 0
         self.color = Color(0, 0, 0, 0)
         self.tone = Tone(0, 0, 0, 0)
+
+    def set_bitmap(self, value: Any) -> None:
+        object.__setattr__(self, "_bitmap", value)
+
+    def set_zoom_x(self, value: Any) -> None:
+        object.__setattr__(self, "_zoom_x", value)
+
+    def set_zoom_y(self, value: Any) -> None:
+        object.__setattr__(self, "_zoom_y", value)
+
+    def set_opacity(self, value: Any) -> None:
+        object.__setattr__(self, "_opacity", value)
+
+    def set_blend_type(self, value: Any) -> None:
+        object.__setattr__(self, "_blend_type", value)
+
+    def set_color(self, value: Any) -> None:
+        object.__setattr__(self, "_color", value)
+
+    def set_tone(self, value: Any) -> None:
+        object.__setattr__(self, "_tone", value)
 
     def render(self, renderer: Any) -> None:
         if not self._bitmap or not self._visible or self._bitmap.disposed():
@@ -2061,6 +2086,30 @@ class Window(Renderable):
     def set_openness(self, value: int) -> None:
         """Ruby ``Window#openness=``."""
         self._openness = int(value)
+
+    def set_windowskin(self, value: Any) -> None:
+        """Ruby ``Window#windowskin=``."""
+        object.__setattr__(self, "_windowskin", value)
+
+    def set_contents(self, value: Any) -> None:
+        """Ruby ``Window#contents=``."""
+        object.__setattr__(self, "_contents", value)
+
+    def set_cursor_rect(self, value: Any) -> None:
+        """Ruby ``Window#cursor_rect=``."""
+        object.__setattr__(self, "_cursor_rect", value)
+
+    def set_tone(self, value: Any) -> None:
+        """Ruby ``Window#tone=``."""
+        object.__setattr__(self, "_tone", value)
+
+    def set_arrows_visible(self, value: Any) -> None:
+        """Ruby ``Window#arrows_visible=``."""
+        object.__setattr__(self, "_arrows_visible", bool(value))
+
+    def set_pause(self, value: Any) -> None:
+        """Ruby ``Window#pause=``."""
+        object.__setattr__(self, "_pause", bool(value))
 
     def padding(self) -> int:
         """Ruby ``Window#padding``."""

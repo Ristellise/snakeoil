@@ -11,6 +11,7 @@ run.
 from __future__ import annotations
 
 import os
+import random
 import sys
 import traceback
 from datetime import datetime
@@ -26,6 +27,10 @@ _MAX_REPR_LEN = 200
 # Max number of locals to show per frame (skips noisy frames with many locals).
 _MAX_LOCALS_PER_FRAME = 30
 
+_LOG_STRINGS = [
+    "Everyone~ Come inside~♥\nThis outfit is for publicity. Don't look at me like that.",
+    "Ahhh... Onee-sama's ass really is amazing... I've been dreaming of being able to drink while looking at an amazing sight like this for a long time."
+]
 
 def start_log() -> None:
     """Begin a fresh crash log with a timestamped header."""
@@ -144,23 +149,32 @@ def log_exception(
     screenshot_path: str | None = None,
     repro_path: str | None = None,
     state_path: str | None = None,
+    log_path: str | None = None,
 ) -> None:
     """Log an exception with full traceback, game context, and frame locals.
 
     *context* is a short label (e.g. ``"load 005_DataManager.py"``).
+    When *log_path* is given, writes a self-contained log file to that path
+    instead of appending to the global ``crash.log``.
     """
-    if not _started:
-        start_log()
     tb_str = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
     ctx_str = _format_game_context(screenshot_path, repro_path, state_path)
     locals_str = _format_frame_locals(exc.__traceback__)
     entry = f"\n--- [{datetime.now():%H:%M:%S}] {context} ---\n{tb_str}"
+    entry += f"\n{random.choice(_LOG_STRINGS)}\n"
     if ctx_str:
         entry += f"\n  Crash context & artifacts:\n{ctx_str}\n"
     if locals_str:
         entry += f"\n  Frame locals:\n{locals_str}\n"
-    with open(LOG_PATH, "a", encoding="utf-8") as f:
-        f.write(entry)
+    if log_path is not None:
+        header = f"=== SnakeOil crash log — {datetime.now():%Y-%m-%d %H:%M:%S} ===\n"
+        with open(log_path, "w", encoding="utf-8") as f:
+            f.write(header + entry)
+    else:
+        if not _started:
+            start_log()
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(entry)
     if to_stderr:
         sys.stderr.write(entry)
 

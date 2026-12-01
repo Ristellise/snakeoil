@@ -467,12 +467,32 @@ class _ControlFlowStatements:
             body.append(ast.Expr(value=res))
         return body or [ast.Pass()]
 
-    def visit_while_modifier(self, node: Node) -> ast.While:
-        """``expr while cond`` → ``while cond: expr``.
+    def _post_test_loop(self, test: ast.expr, body: list[ast.stmt]) -> list[ast.stmt]:
+        """Emit a post-test (do-while) loop for ``begin ... end while/until cond``.
 
-        Ruby's modifier form evaluates the condition first, then the body if true,
-        repeating. Maps directly to a Python ``while`` loop.
+        Per Ruby 1.9 / RGSS3 semantics (``syntax05.html``), when the LHS of a
+        ``while``/``until`` modifier is ``begin ... end``, the body always runs
+        once before testing the condition.  A one-shot flag preserves ``next``
+        (``continue``) re-testing the condition as well as ``break``/``return``.
         """
+        self._block_counter += 1
+        flag = f"_do_{self._block_counter}"
+        init = ast.Assign(
+            targets=[ast.Name(id=flag, ctx=ast.Store())],
+            value=ast.Constant(value=True),
+        )
+        clear = ast.Assign(
+            targets=[ast.Name(id=flag, ctx=ast.Store())],
+            value=ast.Constant(value=False),
+        )
+        loop_test = ast.BoolOp(
+            op=ast.Or(),
+            values=[ast.Name(id=flag, ctx=ast.Load()), test],
+        )
+        return [init, ast.While(test=loop_test, body=[clear, *body], orelse=[])]
+
+    def visit_while_modifier(self, node: Node) -> ast.While | list[ast.stmt]:
+        """``expr while cond`` → ``while cond: expr`` (post-test if LHS is ``begin``)."""
         body_node: Node | None = None
         cond_node: Node | None = None
         found_while = False
@@ -488,10 +508,12 @@ class _ControlFlowStatements:
 
         test = self._make_condition(cond_node)
         body = self._loop_body(body_node)
+        if body_node is not None and body_node.type == "begin":
+            return self._post_test_loop(test, body)
         return ast.While(test=test, body=body, orelse=[])
 
-    def visit_until_modifier(self, node: Node) -> ast.While:
-        """``expr until cond`` → ``while not cond: expr``."""
+    def visit_until_modifier(self, node: Node) -> ast.While | list[ast.stmt]:
+        """``expr until cond`` → ``while not cond: expr`` (post-test if LHS is ``begin``)."""
         body_node: Node | None = None
         cond_node: Node | None = None
         found_until = False
@@ -507,6 +529,8 @@ class _ControlFlowStatements:
 
         test = ast.UnaryOp(op=ast.Not(), operand=self._make_condition(cond_node))
         body = self._loop_body(body_node)
+        if body_node is not None and body_node.type == "begin":
+            return self._post_test_loop(test, body)
         return ast.While(test=test, body=body, orelse=[])
 
     def visit_while(self, node: Node) -> ast.While:

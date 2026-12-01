@@ -270,9 +270,35 @@ class Input(metaclass=RubyClassMeta):
             f.write("\n".join(lines) + "\n")
         return path
 
+    # --- Legacy RGSS integer button codes (used by Event Conditional Branch -> Button) ---
+    _INT_TO_SYM: dict[int, str] = {
+        2: "DOWN",
+        4: "LEFT",
+        6: "RIGHT",
+        8: "UP",
+        11: "A",
+        12: "B",
+        13: "C",
+        14: "X",
+        15: "Y",
+        16: "Z",
+        17: "L",
+        18: "R",
+        21: "SHIFT",
+        22: "CTRL",
+        23: "ALT",
+        25: "F5",
+        26: "F6",
+        27: "F7",
+        28: "F8",
+        29: "F9",
+    }
+
     @staticmethod
     def _normalize(sym: object) -> str:
-        """Normalize a symbol/key argument to a string key name."""
+        """Normalize a symbol, string, or legacy RGSS integer button code to a key name."""
+        if isinstance(sym, int) and not isinstance(sym, bool):
+            return Input._INT_TO_SYM.get(sym, "")
         if isinstance(sym, (str, UserString)):
             return sym.data if isinstance(sym, UserString) else sym
         # Symbol objects (from transpiler) — use their string form

@@ -102,6 +102,10 @@ class _RubyMethodMixin:
 _callable_class_cache: dict[type, type] = {}
 
 
+def _return_none() -> None:
+    return None
+
+
 def _make_callable(value: Any) -> Any:
     """Wrap a non-callable value so ``value()`` returns *value*.
 
@@ -132,7 +136,10 @@ def _make_callable(value: Any) -> Any:
             cls = type(
                 "_C",
                 (base, _RubyMethodMixin),
-                {"__call__": lambda self, *a, **k: self},
+                {
+                    "__call__": lambda self, *a, **k: self,
+                    "__reduce__": lambda self, _b=base: (_b, (_b(self),)),
+                },
             )
             _callable_class_cache[base] = cls
         except (TypeError, ValueError):
@@ -156,6 +163,9 @@ class _CallableNoneType:
     __repr__ = lambda self: "None"
     __str__ = lambda self: "None"
     __call__ = lambda self, *a, **k: self
+
+    def __reduce__(self) -> tuple[Any, tuple[()]]:
+        return (_return_none, ())
 
     def __getattr__(self, name: str) -> Any:
         from engine.ruby.metaprogramming import _remap_bang_is
@@ -216,6 +226,9 @@ class _CallableBool:
 
     def __call__(self, *a: Any, **k: Any) -> "_CallableBool":
         return self
+
+    def __reduce__(self) -> tuple[Any, tuple[bool]]:
+        return (bool, (self._value,))
 
     def __getattr__(self, name: str) -> Any:
         from engine.ruby.metaprogramming import _remap_bang_is
@@ -560,13 +573,29 @@ def save_crash_state(path: str = "crash_state.bin") -> str | None:
 
 
 def load_crash_state(path: str, namespace: dict) -> bool:
-    """Restore ``$game_*`` objects from a ``crash_state.bin`` Marshal file."""
+    """Restore ``$game_*`` objects from a ``crash_state.bin`` file or ``.tar.gz`` crash bundle."""
+    import io
+    import tarfile
     from engine.ruby import Marshal, g
 
     if not os.path.isfile(path):
         return False
-    with open(path, "rb") as f:
-        state = Marshal.load(f, namespace=namespace)
+    if tarfile.is_tarfile(path):
+        with tarfile.open(path, "r:*") as tf:
+            member = None
+            for m in tf.getmembers():
+                if os.path.basename(m.name) == "crash_state.bin":
+                    member = m
+                    break
+            if member is None:
+                return False
+            extracted = tf.extractfile(member)
+            if extracted is None:
+                return False
+            state = Marshal.load(io.BytesIO(extracted.read()), namespace=namespace)
+    else:
+        with open(path, "rb") as f:
+            state = Marshal.load(f, namespace=namespace)
     if isinstance(state, dict):
         for k, v in state.items():
             setattr(g, str(k), v)
@@ -574,15 +603,32 @@ def load_crash_state(path: str, namespace: dict) -> bool:
     return False
 
 
+def _next_crash_bundle_path(crash_dir: str = "crashes") -> str:
+    """Return a unique timestamped ``crashes/crash_YYYYMMDD_HHMMSS.tar.gz`` path."""
+    from datetime import datetime
+
+    os.makedirs(crash_dir, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    candidate = os.path.join(crash_dir, f"crash_{stamp}.tar.gz")
+    suffix = 1
+    while os.path.exists(candidate):
+        candidate = os.path.join(crash_dir, f"crash_{stamp}_{suffix}.tar.gz")
+        suffix += 1
+    return candidate
+
+
 def rgss_main(func: Callable[[], Any]) -> None:
     """Ruby ``rgss_main`` — run the game's main block.
 
-    On error, captures a crash bundle:
+    On error, packages a self-contained timestamped crash bundle
+    (``crashes/crash_YYYYMMDD_HHMMSS.tar.gz``) containing:
     1. Screenshot of the last frame drawn (``crash_frame.png``)
     2. Deterministic TAS input replay script (``crash_repro.txt``)
     3. Serialized Marshal game-state snapshot (``crash_state.bin``)
     4. Full stack trace + per-frame locals + game context (``crash.log``)
     """
+    import tarfile
+    import tempfile
     from .. import crash_log
     from ..core.graphics import Graphics
     from ..core.input import Input
@@ -592,22 +638,35 @@ def rgss_main(func: Callable[[], Any]) -> None:
     except SystemExit:
         raise
     except Exception as e:
-        shot_path = Graphics.save_crash_screenshot("crash_frame.png")
-        repro_path = Input.export_tas_script("crash_repro.txt")
-        state_path = save_crash_state("crash_state.bin")
-        crash_log.log_exception(
-            "rgss_main",
-            e,
-            screenshot_path=shot_path,
-            repro_path=repro_path,
-            state_path=state_path,
-        )
+        bundle_path = _next_crash_bundle_path()
+        included: list[str] = []
+        with tempfile.TemporaryDirectory(prefix="snakeoil_crash_") as tmpdir:
+            shot_file = Graphics.save_crash_screenshot(
+                os.path.join(tmpdir, "crash_frame.png")
+            )
+            repro_file = Input.export_tas_script(
+                os.path.join(tmpdir, "crash_repro.txt")
+            )
+            state_file = save_crash_state(os.path.join(tmpdir, "crash_state.bin"))
+            log_file = os.path.join(tmpdir, "crash.log")
+            crash_log.log_exception(
+                "rgss_main",
+                e,
+                screenshot_path="crash_frame.png" if shot_file else None,
+                repro_path="crash_repro.txt" if repro_file else None,
+                state_path="crash_state.bin" if state_file else None,
+                log_path=log_file,
+            )
+            with tarfile.open(bundle_path, "w:gz") as tf:
+                for p in (log_file, shot_file, repro_file, state_file):
+                    if p and os.path.isfile(p):
+                        arcname = os.path.basename(p)
+                        tf.add(p, arcname=arcname)
+                        included.append(arcname)
         print(
             f"\n*** RGSS Main error: {e} ***\n"
-            f"  - Stack trace & locals: crash.log\n"
-            f"  - Last frame screenshot: {shot_path}\n"
-            f"  - Deterministic TAS repro: {repro_path}\n"
-            f"  - Game state snapshot: {state_path}"
+            f"  - Crash bundle: {bundle_path} ({', '.join(included)})\n"
+            f"  - Resume state: --load-state {bundle_path}"
         )
         from engine.ruby.exceptions import RubySystemExit
 
