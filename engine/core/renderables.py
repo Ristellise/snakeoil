@@ -723,6 +723,10 @@ class Renderable(RubyObject, metaclass=RubyClassMeta):
         self.disposed = False
         _state._elements.append(self)
 
+    def object_id(self) -> int:
+        """Ruby ``Object#object_id`` — unique integer identity."""
+        return id(self)
+
     def __getattr__(self, name: str) -> Any:
         """Return a callable wrapper for a ``_``-prefixed attribute.
 

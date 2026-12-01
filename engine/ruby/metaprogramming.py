@@ -32,6 +32,70 @@ def _remap_bang_is(obj: Any, name: str) -> Any:
     return object.__getattribute__(obj, base)
 
 
+class _DeferredSelfNew:
+    """Sentinel emitted for `self.new(*args)` inside a Ruby class body.
+
+    In Python, the class object isn't bound until after the class body executes,
+    so `_reopen_class` materializes any `_DeferredSelfNew` class attributes by
+    calling `result_cls(*args)` once the class is constructed.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self.args = args
+        self.kwargs = kwargs
+
+
+class _KernelMethod:
+    """Callable wrapper for methods added to `module Kernel`.
+
+    Supports both normal calls (`old_common_script("a", "3.30")`) and bare
+    0-arg top-level Ruby expressions (`if rgss_version == 3`, `common_version < 3.3`).
+    """
+
+    def __init__(self, fn: Any) -> None:
+        self._fn = fn
+
+    def _eval0(self) -> Any:
+        return self._fn(_KERNEL_MAIN)
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        return self._fn(_KERNEL_MAIN, *args, **kwargs)
+
+    def __eq__(self, other: Any) -> bool:
+        return bool(self._eval0() == other)
+
+    def __ne__(self, other: Any) -> bool:
+        return bool(self._eval0() != other)
+
+    def __lt__(self, other: Any) -> bool:
+        return bool(self._eval0() < other)
+
+    def __le__(self, other: Any) -> bool:
+        return bool(self._eval0() <= other)
+
+    def __gt__(self, other: Any) -> bool:
+        return bool(self._eval0() > other)
+
+    def __ge__(self, other: Any) -> bool:
+        return bool(self._eval0() >= other)
+
+    def __bool__(self) -> bool:
+        val = self._eval0()
+        return val is not None and val is not False
+
+    def __int__(self) -> int:
+        return int(self._eval0())
+
+    def __float__(self) -> float:
+        return float(self._eval0())
+
+    def __str__(self) -> str:
+        return str(self._eval0())
+
+
+_KERNEL_MAIN: Any = None
+
+
 def _reopen_class(new_cls: type, base_cls: type) -> type:
     """Reopen a class in-place, matching Ruby semantics.
 
@@ -126,8 +190,36 @@ def _reopen_class(new_cls: type, base_cls: type) -> type:
                         if not ck.startswith("__") and not ck.startswith("_base_"):
                             if not hasattr(base_cls, ck):
                                 setattr(base_cls, ck, cv)
-        return base_cls
-    return new_cls
+        result_cls = base_cls
+    else:
+        result_cls = new_cls
+
+    # Materialize any `self.new(...)` class-body assignments (e.g. `@@instance = self.new`)
+    for k, v in list(vars(result_cls).items()):
+        if isinstance(v, _DeferredSelfNew):
+            setattr(result_cls, k, result_cls(*v.args, **v.kwargs))
+
+    # When Ruby reopens `module Kernel`, propagate new methods onto RubyObject
+    # AND expose them in the caller's global namespace so top-level scripts can
+    # call them bare (e.g. `rgss_version`, `common_version`, `old_common_script`).
+    if result_cls is Kernel:
+        global _KERNEL_MAIN
+        if _KERNEL_MAIN is None:
+            _KERNEL_MAIN = RubyObject()
+        try:
+            caller_globals = sys._getframe(1).f_globals
+        except Exception:
+            caller_globals = None
+        for k, v in list(vars(new_cls).items()):
+            if k.startswith("__") or k.startswith("_base_"):
+                continue
+            if callable(v):
+                if not hasattr(RubyObject, k):
+                    setattr(RubyObject, k, v)
+                if caller_globals is not None:
+                    caller_globals[k] = _KernelMethod(v)
+
+    return result_cls
 
 
 class _classmethod(classmethod):
@@ -521,9 +613,18 @@ class RubyClassMeta(type):
     def kind_of(cls, other: type) -> bool:
         return isinstance(cls, other)
 
+    def method_defined(cls, name: Any) -> bool:
+        from engine.transpiler.util import sanitize_name
+
+        return hasattr(cls, sanitize_name(str(name)))
+
+    public_method_defined = method_defined
+    private_method_defined = method_defined
+    protected_method_defined = method_defined
+
     def __getattr__(cls, name: str) -> Any:
-        """Remap ``foo_is``/``foo_bang`` → ``foo`` at class level."""
-        if name.startswith("cls_"):
+        """Return ``None`` for unset class/module ivars (``@var``/``@@var``) and remap ``?``/``!``."""
+        if name.startswith("cls_") or (name.startswith("_") and not name.startswith("__")):
             return None
         if name.endswith("_is") and len(name) > 3:
             base = name[:-3]
@@ -618,6 +719,11 @@ class RubyObject(metaclass=RubyClassMeta):
     def _dual_method(fn: Any) -> Any:
         """Make a RubyObject method callable on both instances and classes/modules."""
         return _classmethod(fn, prior=fn)
+
+    @_dual_method
+    def object_id(self) -> int:
+        """Ruby ``Object#object_id`` — unique integer identity."""
+        return id(self)
 
     @_dual_method
     def method(self, name: str) -> Any:

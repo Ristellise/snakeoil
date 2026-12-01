@@ -396,6 +396,11 @@ class Graphics(metaclass=_GraphicsMeta):
         Graphics._last_time = time.time()
 
     @staticmethod
+    def play_movie(filename: Any = None) -> None:
+        """Ruby ``Graphics.play_movie(filename)`` — RGSS3 movie playback stub."""
+        return None
+
+    @staticmethod
     def fadeout(duration: int) -> None:
         """Ruby ``Graphics.fadeout(n)`` — fade screen to black over *n* frames."""
         d = max(1, int(duration))

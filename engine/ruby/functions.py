@@ -110,11 +110,11 @@ def RE_MATCH(a: Any, b: Any) -> int | None:
     else:
         rx, target = re.compile(str(a)), str(b)
     match = rx.search(target)
+    for k in range(1, 10):
+        setattr(g, f"group_{k}", None)
     if match:
         from .string import RubyString
 
-        for k in range(1, 10):
-            setattr(g, f"group_{k}", None)
         for i, group in enumerate(match.groups()):
             setattr(g, f"group_{i + 1}", RubyString(group) if group is not None else None)
         return match.start()

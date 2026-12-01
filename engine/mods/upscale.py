@@ -1344,6 +1344,20 @@ def _patch(cls: type, name: str, replacement: Any) -> None:
     setattr(cls, name, replacement)
 
 
+def _gfx_write_screenshot(path: str) -> None:
+    from engine.core import _state
+    from engine.core.graphics import Graphics
+
+    if _state._renderer is None:
+        return
+    out_w = ctypes.c_int(Graphics._width)
+    out_h = ctypes.c_int(Graphics._height)
+    sdl2.SDL_GetRendererOutputSize(
+        _state._renderer.sdlrenderer, ctypes.byref(out_w), ctypes.byref(out_h)
+    )
+    _write_upscaled_screenshot(path, max(1, out_w.value), max(1, out_h.value))
+
+
 def install() -> None:
     """Install Sharp Bilinear + HiDPI UI monkeypatches onto `Bitmap` and `Graphics`."""
     global _installed
@@ -1363,6 +1377,7 @@ def install() -> None:
     _patch(Graphics, "update", staticmethod(_gfx_update))
     _patch(Graphics, "freeze", staticmethod(_gfx_freeze))
     _patch(Graphics, "snap_to_bitmap", staticmethod(_gfx_snap_to_bitmap))
+    _patch(Graphics, "_write_screenshot", staticmethod(_gfx_write_screenshot))
     _installed = True
 
 

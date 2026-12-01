@@ -284,3 +284,11 @@ class Table:
             for j in range(min(y, old_y)):
                 for k in range(min(z, old_z)):
                     self[i, j, k] = old_data[i + j * old_x + k * old_x * old_y]
+
+    def clone(self) -> "Table":
+        """Ruby ``Object#clone`` / ``dup`` — return an independent copy of the Table."""
+        t = Table(self.xsize, self.ysize, self.zsize)
+        t.data = list(self.data)
+        return t
+
+    dup = clone

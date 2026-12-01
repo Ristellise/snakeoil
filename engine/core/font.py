@@ -166,7 +166,38 @@ class _CallableBool:
         return repr(self._value)
 
 
-class Font(metaclass=RubyClassMeta):
+_DEFAULT_PROPS = frozenset(
+    {
+        "default_name",
+        "default_size",
+        "default_bold",
+        "default_italic",
+        "default_outline",
+        "default_shadow",
+        "default_color",
+        "default_out_color",
+    }
+)
+
+
+class _FontMeta(RubyClassMeta):
+    """Metaclass for ``Font`` so ``Font.default_size = 20`` updates ``_default_size``
+    instead of clobbering the ``Font.default_size()`` getter method."""
+
+    def __setattr__(cls, name: str, value: Any) -> None:
+        if name in _DEFAULT_PROPS:
+            if name == "default_name" and not isinstance(value, (list, tuple)):
+                value = [str(value)]
+            elif name == "default_size":
+                value = int(value)
+            elif name in ("default_bold", "default_italic", "default_outline", "default_shadow"):
+                value = bool(value)
+            type.__setattr__(cls, "_" + name, value)
+            return
+        super().__setattr__(name, value)
+
+
+class Font(metaclass=_FontMeta):
     """RGSS Font — text font for ``Bitmap#draw_text``.
 
     Properties (per manual): ``name``, ``size``, ``bold``, ``italic``,

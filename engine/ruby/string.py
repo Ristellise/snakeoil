@@ -409,16 +409,46 @@ class RubyString(UserString):
     def each_char(self, func: Any = None) -> "RubyString":
         """Ruby ``each_char`` — call *func* with each char. Returns self."""
         if func:
+            from ..core.block_iter import BreakFromBlock, NextFromBlock
+
             for c in self.data:
-                func(RubyString(c))
+                try:
+                    func(RubyString(c))
+                except NextFromBlock:
+                    continue
+                except BreakFromBlock as brk:
+                    return brk.value
+        return self
+
+    def each_byte(self, func: Any = None) -> "RubyString":
+        """Ruby ``each_byte`` — call *func* with each byte (UTF-8). Returns self."""
+        if func:
+            from ..core.block_iter import BreakFromBlock, NextFromBlock
+
+            for b in self.data.encode("utf-8"):
+                try:
+                    func(b)
+                except NextFromBlock:
+                    continue
+                except BreakFromBlock as brk:
+                    return brk.value
         return self
 
     def each_line(self, func: Any = None, sep: str | None = None) -> "RubyString":
         """Ruby ``each_line`` — call *func* with each line. Returns self."""
         if func:
+            from ..core.block_iter import BreakFromBlock, NextFromBlock
+
             for s in self.lines(sep):
-                func(s)
+                try:
+                    func(s)
+                except NextFromBlock:
+                    continue
+                except BreakFromBlock as brk:
+                    return brk.value
         return self
+
+    each = each_line
 
     def slice(self, *args: Any) -> "RubyString | None":
         """Ruby ``slice`` / ``[]`` — extract a substring (non-mutating).
@@ -510,6 +540,14 @@ class RubyString(UserString):
     # --- regex operations ---
 
     @staticmethod
+    def _clear_match_globals() -> None:
+        """Clear Ruby ``$1..$9`` (`g.group_1`..) to ``None`` when a regex does not match."""
+        from ._globals import g
+
+        for k in range(1, 10):
+            setattr(g, f"group_{k}", None)
+
+    @staticmethod
     def _set_match_globals(m: re.Match) -> None:
         """Populate Ruby ``$1..$9`` (`g.group_1`..) as ``RubyString | None``."""
         from ._globals import g
@@ -526,36 +564,46 @@ class RubyString(UserString):
         res = replacement(RubyString(m.group(0)))
         return "" if res is None else str(res)
 
-    def gsub(self, pattern: Any, replacement: Any = None, *rest: Any) -> "RubyString":
-        """Ruby ``gsub`` — replace all matches of *pattern* (non-mutating)."""
+    def _sub_impl(self, pattern: Any, replacement: Any, count: int) -> tuple[str, bool]:
+        """Shared implementation for `sub`/`sub!`/`gsub`/`gsub!` with Ruby `$1..$9` semantics."""
         rx = self._to_regex(pattern)
         if rx is None or replacement is None:
-            return self
+            return self.data, False
+        self._clear_match_globals()
+        matched = False
         if callable(replacement):
-            return RubyString(
-                rx.sub(lambda m: self._call_sub_block(replacement, m), self.data)
-            )
+            def _cb(m: re.Match) -> str:
+                nonlocal matched
+                matched = True
+                return self._call_sub_block(replacement, m)
+
+            return rx.sub(_cb, self.data, count=count), matched
         if isinstance(replacement, dict):
-            return RubyString(
-                rx.sub(
-                    lambda m: str(replacement.get(m.group(0), m.group(0))),
-                    self.data,
-                )
-            )
+            def _dcb(m: re.Match) -> str:
+                nonlocal matched
+                matched = True
+                self._set_match_globals(m)
+                return str(replacement.get(m.group(0), m.group(0)))
+
+            return rx.sub(_dcb, self.data, count=count), matched
         rep = replacement.data if isinstance(replacement, UserString) else str(replacement)
-        return RubyString(rx.sub(rep, self.data))
+        def _scb(m: re.Match) -> str:
+            nonlocal matched
+            matched = True
+            self._set_match_globals(m)
+            return m.expand(rep) if "\\" in rep else rep
+
+        return rx.sub(_scb, self.data, count=count), matched
+
+    def gsub(self, pattern: Any, replacement: Any = None, *rest: Any) -> "RubyString":
+        """Ruby ``gsub`` — replace all matches of *pattern* (non-mutating)."""
+        new, _ = self._sub_impl(pattern, replacement, 0)
+        return RubyString(new)
 
     def sub(self, pattern: Any, replacement: Any = None, *rest: Any) -> "RubyString":
         """Ruby ``sub`` — replace first match of *pattern* (non-mutating)."""
-        rx = self._to_regex(pattern)
-        if rx is None or replacement is None:
-            return self
-        if callable(replacement):
-            return RubyString(
-                rx.sub(lambda m: self._call_sub_block(replacement, m), self.data, count=1)
-            )
-        rep = replacement.data if isinstance(replacement, UserString) else str(replacement)
-        return RubyString(rx.sub(rep, self.data, count=1))
+        new, _ = self._sub_impl(pattern, replacement, 1)
+        return RubyString(new)
 
     def scan(self, pattern: Any) -> "Array":
         """Ruby ``scan`` — collect all matches of *pattern*.
@@ -586,6 +634,8 @@ class RubyString(UserString):
         m = rx.search(self.data)
         if m:
             self._set_match_globals(m)
+        else:
+            self._clear_match_globals()
         return m
 
     def match_is(self, pattern: Any) -> bool:
@@ -650,20 +700,8 @@ class RubyString(UserString):
         self, pattern: Any, replacement: Any = None, *rest: Any
     ) -> "RubyString | None":
         """Ruby ``gsub!`` — replace all matches in place. Returns self, or nil if no change."""
-        rx = self._to_regex(pattern)
-        if rx is None or replacement is None:
-            return None
-        if callable(replacement):
-            new = rx.sub(lambda m: self._call_sub_block(replacement, m), self.data)
-        elif isinstance(replacement, dict):
-            new = rx.sub(
-                lambda m: str(replacement.get(m.group(0), m.group(0))),
-                self.data,
-            )
-        else:
-            rep = replacement.data if isinstance(replacement, UserString) else str(replacement)
-            new = rx.sub(rep, self.data)
-        if new == self.data:
+        new, matched = self._sub_impl(pattern, replacement, 0)
+        if not matched:
             return None
         self.data = new
         return self
@@ -672,15 +710,8 @@ class RubyString(UserString):
         self, pattern: Any, replacement: Any = None, *rest: Any
     ) -> "RubyString | None":
         """Ruby ``sub!`` — replace first match in place. Returns self, or nil if no change."""
-        rx = self._to_regex(pattern)
-        if rx is None or replacement is None:
-            return None
-        if callable(replacement):
-            new = rx.sub(lambda m: self._call_sub_block(replacement, m), self.data, count=1)
-        else:
-            rep = replacement.data if isinstance(replacement, UserString) else str(replacement)
-            new = rx.sub(rep, self.data, count=1)
-        if new == self.data:
+        new, matched = self._sub_impl(pattern, replacement, 1)
+        if not matched:
             return None
         self.data = new
         return self

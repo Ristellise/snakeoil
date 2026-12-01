@@ -80,6 +80,7 @@ from .macros import (
 )
 from .metaprogramming import (
     _classmethod,
+    _DeferredSelfNew,
     _reopen_class,
     _RubyMethod,
     Enumerable,
@@ -100,6 +101,13 @@ NilClass = RubyObject
 TrueClass = RubyObject
 FalseClass = RubyObject
 Proc = _RubyMethod
+
+# Standard Ruby 1.9 / RGSS3 platform constants
+RUBY_PLATFORM = RubyString("i386-mingw32")
+RUBY_VERSION = RubyString("1.9.2")
+RUBY_ENGINE = RubyString("ruby")
+RUBY_RELEASE_DATE = RubyString("2011-07-09")
+RUBY_PATCHLEVEL = 290
 
 __all__ = [
     "g",
@@ -176,7 +184,13 @@ __all__ = [
     "protected",
     "public",
     "_classmethod",
+    "_DeferredSelfNew",
     "_reopen_class",
+    "RUBY_PLATFORM",
+    "RUBY_VERSION",
+    "RUBY_ENGINE",
+    "RUBY_RELEASE_DATE",
+    "RUBY_PATCHLEVEL",
     "Enumerable",
     "Comparable",
     "Kernel",

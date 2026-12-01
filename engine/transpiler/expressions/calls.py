@@ -116,6 +116,9 @@ _CALL_DISPATCH_PRE: dict[str, object] = {
 # These are the non-pure routes that need transpiler state.
 _CALL_METHOD_ROUTES: dict[str, str] = {
     "method_defined_is": "_route_method_defined",
+    "public_method_defined_is": "_route_method_defined",
+    "private_method_defined_is": "_route_method_defined",
+    "protected_method_defined_is": "_route_method_defined",
 }
 
 # Method-name -> pure route function, routed AFTER the is_lhs check
@@ -315,6 +318,20 @@ class _CallExpressions:
                     args.append(lam)
 
         if receiver:
+            # At class body level, `self.new(args)` instantiates the class being
+            # defined (e.g. `@@instance = self.new`), which isn't bound until
+            # `_reopen_class` runs right after the class block.
+            if (
+                receiver.type == "self"
+                and not in_method
+                and self.current_class_name
+                and method == "new"
+            ):
+                return ast.Call(
+                    func=ast.Name(id="_DeferredSelfNew", ctx=ast.Load()),
+                    args=args,
+                    keywords=[],
+                )
             # At class body level, `self.method(args)` for a method defined
             # in THIS body should be a bare call `method(args)` so
             # _classmethod.__call__ (which uses caller locals as cls) works.

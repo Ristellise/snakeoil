@@ -873,6 +873,116 @@ class RpgPhase2AndFileIO(unittest.TestCase):
             if os.path.exists(tas_path):
                 os.unlink(tas_path)
 
+    def test_ruby19_compat_fixes(self) -> None:
+        from engine.builtin import Table
+        from engine.core.font import Font
+        from engine.ruby import RUBY_PLATFORM, RUBY_VERSION, _DeferredSelfNew, RubyString
+        from engine.ruby._globals import g
+
+        # 1. Regex non-match clears $1..$9 (prevents infinite `loop { s = s.sub(...) ; break unless $1 }`)
+        out = transpile(
+            "class SubRunner\n"
+            "  def run_sub\n"
+            "    s = 'hello <s>1+2</s> world <s>3+4</s>'\n"
+            "    iters = 0\n"
+            "    loop do\n"
+            "      iters += 1\n"
+            "      s = s.sub(/<s>(.+?)<\\/s>/i) { eval($1).to_s }\n"
+            "      break unless $1\n"
+            "      break if iters > 10\n"
+            "    end\n"
+            "    bytes = []\n"
+            "    'ABC'.each_byte { |b| break if b == 67; bytes << b }\n"
+            "    [s, iters, $1, bytes]\n"
+            "  end\n"
+            "end\n"
+            "res = SubRunner.new.run_sub\n"
+        )
+        ns = exec_namespace()
+        ns["g"] = g
+        ns["loop"] = ruby.loop
+        ns["_re_compile"] = ruby._re_compile
+        ns["eval"] = lambda x: eval(str(x))
+        exec(out, ns)
+        s_out, iters_out, after_g1, bytes_out = ns["res"]
+        self.assertEqual(str(s_out), "hello 3 world 7")
+        self.assertEqual(iters_out, 3)
+        self.assertIsNone(after_g1)
+        self.assertEqual(list(bytes_out), [65, 66])
+
+        # 2. public_method_defined?, deferred class-body self.new, Kernel reopen, non-invoking defined?
+        out2 = transpile(
+            "class Ctx\n"
+            "  @@inst = self.new\n"
+            "  def self.instance\n"
+            "    @@inst\n"
+            "  end\n"
+            "  def ping\n"
+            "    :pong\n"
+            "  end\n"
+            "end\n"
+            "module Kernel\n"
+            "  def test_kernel_ver\n"
+            "    return 3 if defined?(DummyMod.nil_returning_method)\n"
+            "    1\n"
+            "  end\n"
+            "end\n"
+            "has_ping = Ctx.public_method_defined?(:ping)\n"
+            "has_nope = Ctx.public_method_defined?(:nope)\n"
+            "inst_ok = Ctx.instance.is_a?(Ctx)\n"
+            "kver = test_kernel_ver\n"
+            "oid = Ctx.instance.object_id\n"
+        )
+
+        class DummyMod:
+            called = False
+
+            @staticmethod
+            def nil_returning_method():
+                DummyMod.called = True
+                return None
+
+        ns2 = exec_namespace()
+        ns2["_DeferredSelfNew"] = _DeferredSelfNew
+        ns2["_defined"] = ruby._defined
+        ns2["DummyMod"] = DummyMod
+        ns2["Kernel"] = ruby.Kernel
+        try:
+            exec(out2, ns2)
+            self.assertTrue(ns2["has_ping"])
+            self.assertFalse(ns2["has_nope"])
+            self.assertTrue(ns2["inst_ok"])
+            self.assertEqual(ns2["kver"], 3)
+            self.assertFalse(DummyMod.called)
+            self.assertIsInstance(ns2["oid"], int)
+        finally:
+            if hasattr(ruby.RubyObject, "test_kernel_ver"):
+                delattr(ruby.RubyObject, "test_kernel_ver")
+            if hasattr(ruby.Kernel, "test_kernel_ver"):
+                delattr(ruby.Kernel, "test_kernel_ver")
+
+        # 3. RUBY_PLATFORM / RUBY_VERSION
+        self.assertEqual(str(RUBY_PLATFORM), "i386-mingw32")
+        self.assertIsInstance(RUBY_PLATFORM, RubyString)
+        self.assertEqual(str(RUBY_VERSION), "1.9.2")
+
+        # 4. Table#clone / dup independence
+        t = Table(3, 2)
+        t[1, 1] = 77
+        t2 = t.clone()
+        t2[1, 1] = 99
+        self.assertEqual(t[1, 1], 77)
+        self.assertEqual(t2[1, 1], 99)
+
+        # 5. Font.default_size = N does not clobber Font.default_size() getter
+        orig_sz = Font.default_size()
+        try:
+            Font.default_size = 20
+            self.assertEqual(Font.default_size(), 20)
+        finally:
+            Font.default_size = orig_sz
+            self.assertEqual(Font.default_size(), orig_sz)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

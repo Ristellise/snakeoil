@@ -258,9 +258,29 @@ class _OperatorExpressions:
         op_text = self.get_text(node.children[0]).strip()
         if op_text == "defined?":
             # Ruby defined? expr -> truthy string if defined, nil otherwise.
-            # Use a lambda so the expression is evaluated inside _defined?,
-            # which catches exceptions and returns None on failure.
-            operand = self.resolve_expression(operand_node)
+            # Never invoke a method call inside `defined? recv.method`: check
+            # attribute existence via getattr(recv, "method") instead.
+            inner = operand_node
+            while inner.type == "parenthesized_statements" and inner.named_children:
+                inner = inner.named_children[0]
+            if inner.type == "call":
+                recv_n = inner.child_by_field_name("receiver")
+                meth_n = inner.child_by_field_name("method")
+                if recv_n is not None and meth_n is not None:
+                    operand: ast.expr = ast.Call(
+                        func=ast.Name(id="getattr", ctx=ast.Load()),
+                        args=[
+                            self.resolve_expression(recv_n),
+                            ast.Constant(
+                                value=self.sanitize_name(self.get_text(meth_n))
+                            ),
+                        ],
+                        keywords=[],
+                    )
+                else:
+                    operand = self.resolve_expression(operand_node)
+            else:
+                operand = self.resolve_expression(operand_node)
             return ast.Call(
                 func=ast.Name(id="_defined", ctx=ast.Load()),
                 args=[
