@@ -7,15 +7,16 @@ the engine runs 100% vanilla RGSS3 with zero overhead.
 from __future__ import annotations
 
 MOD_SPECS: dict[str, str] = {
-    "ao": "Soft wall/ceiling ambient occlusion and bevelled abyss drop-off lips (default)",
-    "shadows": "Soft elliptical foot shadows under map characters, NPCs, and battle enemies (default)",
+    "ao": "Directionally extended (+5px) & Dual-Kawase-softened shadow masks + wall-base AO (default)",
+    "shadows": "MV-style elliptical foot shadows under map characters, NPCs, and battle enemies (default)",
+    "upscale": "Sharp Bilinear (antialiased Nearest Neighbor) high-DPI window upscaling + F11 fullscreen (default)",
     "turbo": "Fast-forward gameplay while holding Tab or toggling F5 (default)",
     "zoom": "Live map camera zoom with - / = / 0 or mouse wheel (default)",
     "bloom": "Subtle high-threshold Dual Kawase highlight glow (opt-in)",
     "xray": "Toggleable passability & event trigger overlay with F8 (opt-in)",
 }
 
-DEFAULT_MODS: tuple[str, ...] = ("ao", "shadows", "turbo", "zoom")
+DEFAULT_MODS: tuple[str, ...] = ("ao", "shadows", "upscale", "turbo", "zoom")
 
 _active: set[str] = set()
 

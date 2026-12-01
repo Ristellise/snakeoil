@@ -57,6 +57,14 @@ def handle_sdl_event(event: Any) -> None:
         if enabled("xray") and sym == sdl2.SDLK_F8 and not repeat:
             _xray_active = not _xray_active
             print(f"[Mods] X-Ray {'ON' if _xray_active else 'OFF'}", file=sys.stderr)
+        if enabled("upscale") and not repeat:
+            alt_held = bool(event.key.keysym.mod & sdl2.KMOD_ALT)
+            if sym == sdl2.SDLK_F11 or (sym == sdl2.SDLK_RETURN and alt_held):
+                from engine.core import _state
+                from .upscale import toggle_fullscreen
+
+                if _state._window is not None:
+                    toggle_fullscreen(_state._window.window)
 
     elif event.type == sdl2.SDL_KEYUP:
         if enabled("turbo") and event.key.keysym.sym == sdl2.SDLK_TAB:

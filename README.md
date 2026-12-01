@@ -30,7 +30,7 @@ Pass any RPG Maker game folder, `.rgss3a` archive, or `Game.exe` path. On first 
 # Run a game folder or archive (drag-and-drop supported)
 .venv/bin/python main.py "/path/to/My Game"
 
-# Run with optional visual & QoL enhancements (ao, shadows, turbo, zoom)
+# Run with optional visual & QoL enhancements (ao, shadows, upscale, turbo, zoom)
 .venv/bin/python main.py "/path/to/My Game" --mods
 .venv/bin/python main.py --list-mods
 
