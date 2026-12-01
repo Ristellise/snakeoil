@@ -27,6 +27,17 @@ class Hash(dict):
     """
 
     _default_block: Any = None
+    _default_value: Any = None
+    _has_default: bool = False
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        if len(args) == 1 and not kwargs and not isinstance(args[0], dict):
+            # Ruby ``Hash.new(default_value)`` (transpiled as ``Hash(default_value)``)
+            super().__init__()
+            self._default_value = args[0]
+            self._has_default = True
+            return
+        super().__init__(*args, **kwargs)
 
     @classmethod
     def new(cls, default: Any = None, block: Any = None) -> "Hash":
@@ -41,16 +52,19 @@ class Hash(dict):
         if block is not None:
             h._default_block = block
         elif default is not None:
-            h._default_block = lambda _h, _k: default
+            h._default_value = default
+            h._has_default = True
         return h
 
     def __missing__(self, key: Any) -> Any:
         # Ruby Hash returns nil (None) for missing keys by default.
-        # With a default block, call it and store the result.
+        # With a default block, call it and return/store the result.
         if self._default_block is not None:
             value = self._default_block(self, key)
             self[key] = value
             return value
+        if self._has_default:
+            return self._default_value
         return None
 
     def __getattr__(self, name: str) -> Any:
@@ -69,10 +83,12 @@ class Hash(dict):
         return self
 
     def dup(self) -> "Hash":
-        """Ruby ``Hash#dup`` — shallow copy preserving default block."""
+        """Ruby ``Hash#dup`` — shallow copy preserving default value/block."""
         h = Hash()
         h.update(self)
         h._default_block = self._default_block
+        h._default_value = self._default_value
+        h._has_default = self._has_default
         return h
 
     def clone(self) -> "Hash":

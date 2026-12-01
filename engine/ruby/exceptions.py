@@ -119,6 +119,18 @@ SyntaxError = _builtins.SyntaxError
 SystemExit = _builtins.SystemExit
 
 
+class RubySystemExit(_builtins.SystemExit):
+    """Python ``SystemExit`` subclass with Ruby ``#status`` and ``#success?`` methods."""
+
+    def status(self) -> int:
+        return self.code if isinstance(self.code, int) else 0
+
+    def success_is(self) -> bool:
+        return self.status() == 0
+
+    success = success_is
+
+
 class _ErrnoMeta(type):
     def __getattr__(cls, name: str) -> type:
         if name.startswith("E"):

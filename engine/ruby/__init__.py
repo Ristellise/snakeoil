@@ -75,8 +75,10 @@ from .macros import (
     remove_method,
     undef_method,
     private,
+    private_class_method,
     protected,
     public,
+    public_class_method,
 )
 from .metaprogramming import (
     _classmethod,
@@ -181,8 +183,10 @@ __all__ = [
     "remove_method",
     "undef_method",
     "private",
+    "private_class_method",
     "protected",
     "public",
+    "public_class_method",
     "_classmethod",
     "_DeferredSelfNew",
     "_reopen_class",

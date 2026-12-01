@@ -983,6 +983,61 @@ class RpgPhase2AndFileIO(unittest.TestCase):
             Font.default_size = orig_sz
             self.assertEqual(Font.default_size(), orig_sz)
 
+        # 6. Immutable builtin reopen (SyntaxError), Hash(default), module GC reopen,
+        #    private_class_method, BasicObject + _KernelMethod bool, RubySystemExit#status
+        from engine.ruby.exceptions import RubySystemExit
+
+        out3 = transpile(
+            "class SyntaxError\n"
+            "  def self.inherited(sub); end\n"
+            "  private_class_method :inherited\n"
+            "  def custom_tag; :ok; end\n"
+            "end\n"
+            "module GC\n"
+            "  def self.ping; :gc_ok; end\n"
+            "end\n"
+            "h = Hash.new('')\n"
+            "h_miss = h[99]\n"
+            "h_len = h.size\n"
+            "h_dup_miss = h.dup[100]\n"
+            "module Kernel\n"
+            "  def test_has_basic?\n"
+            "    defined? BasicObject\n"
+            "  end\n"
+            "end\n"
+            "basic_ok = test_has_basic? ? true : false\n"
+        )
+        ns3 = exec_namespace()
+        ns3["SyntaxError"] = ruby.SyntaxError
+        ns3["GC"] = ruby.GC
+        ns3["Kernel"] = ruby.Kernel
+        ns3["BasicObject"] = ruby.RubyObject
+        ns3["private_class_method"] = ruby.private_class_method
+        ns3["_defined"] = ruby._defined
+        try:
+            exec(out3, ns3)
+            self.assertEqual(ns3["GC"].ping(), "gc_ok")
+            self.assertEqual(str(ns3["h_miss"]), "")
+            self.assertEqual(ns3["h_len"], 0)
+            self.assertEqual(str(ns3["h_dup_miss"]), "")
+            self.assertTrue(ns3["basic_ok"])
+        finally:
+            for cls, attr in (
+                (ruby.GC, "ping"),
+                (ruby.RubyObject, "test_has_basic_is"),
+                (ruby.Kernel, "test_has_basic_is"),
+            ):
+                if hasattr(cls, attr):
+                    delattr(cls, attr)
+
+        se0 = RubySystemExit(0)
+        se1 = RubySystemExit(1)
+        self.assertIsInstance(se0, SystemExit)
+        self.assertEqual(se0.status(), 0)
+        self.assertTrue(se0.success_is())
+        self.assertEqual(se1.status(), 1)
+        self.assertFalse(se1.success_is())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

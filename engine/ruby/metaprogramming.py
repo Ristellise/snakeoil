@@ -61,6 +61,10 @@ class _KernelMethod:
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         return self._fn(_KERNEL_MAIN, *args, **kwargs)
 
+    def __bool__(self) -> bool:
+        v = self._eval0()
+        return v is not None and v is not False
+
     def __eq__(self, other: Any) -> bool:
         return bool(self._eval0() == other)
 
@@ -130,7 +134,8 @@ def _reopen_class(new_cls: type, base_cls: type) -> type:
             if k in (
                 "__dict__", "__weakref__", "__module__", "__qualname__",
                 "__doc__", "__bases__", "__mro__", "__subclasshook__",
-                "__init_subclass__", "__class__",
+                "__init_subclass__", "__class__", "__firstlineno__",
+                "__static_attributes__",
             ) or k.startswith("_base_"):
                 continue
             # Fix super() __class__ cell to point to base_cls
@@ -171,7 +176,12 @@ def _reopen_class(new_cls: type, base_cls: type) -> type:
             ):
                 _reopen_class(v, base_cls.__dict__[k])
                 continue
-            setattr(base_cls, k, v)
+            try:
+                setattr(base_cls, k, v)
+            except TypeError:
+                # Immutable C builtin type (e.g. Python's `SyntaxError`) cannot be
+                # mutated in place; return the subclass `new_cls` instead.
+                return new_cls
         # Propagate included modules: add any new base classes from new_cls
         # to base_cls (e.g. from `include Module` in the reopened class).
         existing_bases = set(base_cls.__bases__)

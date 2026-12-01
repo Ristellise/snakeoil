@@ -404,7 +404,7 @@ def _ruby_truthy(value: Any) -> bool:
     tname = type(value).__name__
     if tname == "_CallableNoneType":
         return False
-    if tname == "_CallableBool":
+    if tname in ("_CallableBool", "_KernelMethod"):
         return bool(value)
     return True
 

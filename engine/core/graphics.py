@@ -250,7 +250,9 @@ class Graphics(metaclass=_GraphicsMeta):
 
         if Graphics._exit_after_present:
             Graphics._exit_after_present = False
-            raise SystemExit(0)
+            from engine.ruby.exceptions import RubySystemExit
+
+            raise RubySystemExit(0)
 
         # --- Frame rate control (skip wall-clock sleep during deterministic TAS replay) ---
         from engine.core import input as _inp

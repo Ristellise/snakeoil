@@ -179,6 +179,8 @@ class _IdentifierExpressions:
                 "rgss_stop",
                 "module_function",
                 "private",
+                "private_class_method",
+                "public_class_method",
                 "protected",
                 "public",
             )

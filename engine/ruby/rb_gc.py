@@ -11,31 +11,34 @@ Only ``GC.start`` is actually used in the scripts (×1, ``004_Cache.rb:132``);
 """
 
 import gc as _gc
-import types as _types
 
-GC = _types.ModuleType("GC")
-
-
-def start():
-    """``GC.start`` — runs garbage collection. Returns ``nil``."""
-    _gc.collect()
-    return None
+from .metaprogramming import RubyClassMeta
 
 
-def enable():
-    """``GC.enable`` — enables GC. Returns previous disabled state (True if was disabled)."""
-    prev_disabled = not _gc.isenabled()
-    _gc.enable()
-    return prev_disabled
+class GC(metaclass=RubyClassMeta):
+    """Ruby ``GC`` module (class so Ruby ``module GC`` can reopen it)."""
+
+    @staticmethod
+    def start():
+        """``GC.start`` — runs garbage collection. Returns ``nil``."""
+        _gc.collect()
+        return None
+
+    @staticmethod
+    def enable():
+        """``GC.enable`` — enables GC. Returns previous disabled state (True if was disabled)."""
+        prev_disabled = not _gc.isenabled()
+        _gc.enable()
+        return prev_disabled
+
+    @staticmethod
+    def disable():
+        """``GC.disable`` — disables GC. Returns previous disabled state (True if was disabled)."""
+        prev_disabled = not _gc.isenabled()
+        _gc.disable()
+        return prev_disabled
 
 
-def disable():
-    """``GC.disable`` — disables GC. Returns previous disabled state (True if was disabled)."""
-    prev_disabled = not _gc.isenabled()
-    _gc.disable()
-    return prev_disabled
-
-
-GC.start = start
-GC.enable = enable
-GC.disable = disable
+start = GC.start
+enable = GC.enable
+disable = GC.disable

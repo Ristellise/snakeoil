@@ -342,8 +342,17 @@ if _orig_getattr is None:
 
 
 def _resolve_data_path(filename: str) -> str | None:
-    """Search loose-file directories for *filename*. Return the first match."""
-    name = str(filename)
+    """Search loose-file directories (including active game_dir/RTP) for *filename*."""
+    from . import archive
+
+    name = str(filename).replace("\\", "/")
+    candidates = [name]
+    if not name.startswith("Data/"):
+        candidates.append("Data/" + name)
+    for cand in candidates:
+        found = archive.resolve_loose(cand)
+        if found is not None:
+            return found
     for prefix in _DATA_SEARCH_PATHS:
         candidate = os.path.join(prefix, name) if prefix else name
         if os.path.isfile(candidate):
@@ -600,9 +609,13 @@ def rgss_main(func: Callable[[], Any]) -> None:
             f"  - Deterministic TAS repro: {repro_path}\n"
             f"  - Game state snapshot: {state_path}"
         )
-        raise SystemExit(1) from e
+        from engine.ruby.exceptions import RubySystemExit
+
+        raise RubySystemExit(1) from e
     # Game ended normally — exit cleanly.
-    raise SystemExit(0)
+    from engine.ruby.exceptions import RubySystemExit
+
+    raise RubySystemExit(0)
 
 
 def rgss_stop() -> None:

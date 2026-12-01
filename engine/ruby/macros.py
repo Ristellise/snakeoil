@@ -311,6 +311,10 @@ def private(*args: Any) -> None:
     pass
 
 
+private_class_method = private
+public_class_method = private
+
+
 def protected(*args: Any) -> None:
     """Ruby ``protected`` — no-op (Python has no access control)."""
     pass

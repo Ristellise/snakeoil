@@ -131,6 +131,8 @@ def load_scripts(
         "remove_method": ruby.remove_method,
         "undef_method": ruby.undef_method,
         "private": ruby.private,
+        "private_class_method": ruby.private_class_method,
+        "public_class_method": ruby.public_class_method,
         "protected": ruby.protected,
         "public": ruby.public,
         "_classmethod": ruby._classmethod,
@@ -145,6 +147,8 @@ def load_scripts(
         "Comparable": ruby.Comparable,
         "Kernel": ruby.Kernel,
         "Singleton": ruby.Singleton,
+        "BasicObject": ruby.RubyObject,
+        "Object": ruby.RubyObject,
         "RubyObject": ruby.RubyObject,
         # --- Ruby built-in class names (for is_a?/kind_of?/instance_of? checks) ---
         "String": ruby.String,

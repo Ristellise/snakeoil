@@ -1208,7 +1208,9 @@ def _gfx_update() -> None:
 
     if Graphics._exit_after_present:
         Graphics._exit_after_present = False
-        raise SystemExit(0)
+        from engine.ruby.exceptions import RubySystemExit
+
+        raise RubySystemExit(0)
 
     if not turbo and _inp._tas_player is None:
         target_delay = 1.0 / max(1, Graphics._props.get("frame_rate", 60))
