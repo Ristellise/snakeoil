@@ -1165,6 +1165,61 @@ class RpgPhase2AndFileIO(unittest.TestCase):
                 if hasattr(g, "_test_bundle_key"):
                     delattr(g, "_test_bundle_key")
 
+        # 11. Class/module constant ||= prescan + blockless Integer#times/upto/downto
+        out6 = transpile(
+            "module ModConstOr\n"
+            "  TABLE ||= {}\n"
+            "  TABLE[1] = 'ch1'\n"
+            "end\n"
+            "module ModConstOr\n"
+            "  def self.fetch(k)\n"
+            "    TABLE[k]\n"
+            "  end\n"
+            "end\n"
+            "m_val = ModConstOr.fetch(1)\n"
+            "best = 5.times.max_by { |i| i == 3 ? 100 : i }\n"
+            "up_arr = 2.upto(4).to_a\n"
+            "dn_arr = 4.downto(2).to_a\n"
+        )
+        ns6 = exec_namespace()
+        exec(out6, ns6)
+        self.assertEqual(str(ns6["m_val"]), "ch1")
+        self.assertEqual(ns6["best"], 3)
+        self.assertEqual(list(ns6["up_arr"]), [2, 3, 4])
+        self.assertEqual(list(ns6["dn_arr"]), [4, 3, 2])
+
+        # 12. Relative saves route into <game_dir>/.snakeoil/saves without
+        # touching original <game_dir>/Save*.rvdata2 or repo cwd
+        from engine.rgss import archive as _arch
+        from engine.rgss.mocks import Dir as _Dir, File as _File
+
+        prev_game_dir = _arch._game_dir
+        with tempfile.TemporaryDirectory() as gdir:
+            try:
+                # Plant an original Windows save and a game asset in <game_dir>
+                orig_save = os.path.join(gdir, "Save01.rvdata2")
+                with open(orig_save, "wb") as fp:
+                    fp.write(b"\x04\x08WINDOWS_ORIGINAL")
+                with open(os.path.join(gdir, "Game.ini"), "w") as fp:
+                    fp.write("[Game]\nTitle=Test\n")
+
+                _arch._game_dir = gdir
+                # Save glob must not expose incompatible Windows save
+                self.assertEqual(list(_Dir.glob("Save*.rvdata2")), [])
+                self.assertFalse(_File.exist("Save01.rvdata2"))
+                # Non-save asset read still falls back to <game_dir>
+                self.assertTrue(_File.exist("Game.ini"))
+                # Writing Save01.rvdata2 goes to <game_dir>/.snakeoil/saves/
+                _File.write("Save01.rvdata2", b"SNAKEOIL_SAVE")
+                self.assertTrue(_File.exist("Save01.rvdata2"))
+                self.assertEqual([str(x) for x in _Dir.glob("Save*.rvdata2")], ["Save01.rvdata2"])
+                self.assertEqual(str(_File.read("Save01.rvdata2")), "SNAKEOIL_SAVE")
+                # Original Windows save untouched
+                with open(orig_save, "rb") as fp:
+                    self.assertEqual(fp.read(), b"\x04\x08WINDOWS_ORIGINAL")
+            finally:
+                _arch._game_dir = prev_game_dir
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

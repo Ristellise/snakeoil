@@ -87,16 +87,28 @@ def each(obj: Iterable[Any] | None, func: Callable[..., Any]) -> None:
         pass  # `break` was called — exit the loop
 
 
-def times(n: int, func: Callable[[int], Any]) -> None:
-    """Ruby ``Integer#times`` — calls ``func(i)`` for i in 0..n-1."""
-    each(range(n), func)
+def times(n: int, func: Callable[[int], Any] | None = None) -> Any:
+    """Ruby ``Integer#times`` — calls ``func(i)`` for i in 0..n-1, or returns an Array enumerator if no block."""
+    if func is None:
+        from ..ruby.array import Array
+
+        return Array(range(int(n)))
+    return each(range(int(n)), func)
 
 
-def upto(start: int, end: int, func: Callable[[int], Any]) -> None:
-    """Ruby ``Integer#upto`` — calls ``func(i)`` for i in start..end (inclusive)."""
-    each(range(start, end + 1), func)
+def upto(start: int, end: int, func: Callable[[int], Any] | None = None) -> Any:
+    """Ruby ``Integer#upto`` — calls ``func(i)`` for i in start..end (inclusive), or returns an Array enumerator."""
+    if func is None:
+        from ..ruby.array import Array
+
+        return Array(range(int(start), int(end) + 1))
+    return each(range(int(start), int(end) + 1), func)
 
 
-def downto(start: int, end: int, func: Callable[[int], Any]) -> None:
-    """Ruby ``Integer#downto`` — calls ``func(i)`` for i in start..end (descending)."""
-    each(range(start, end - 1, -1), func)
+def downto(start: int, end: int, func: Callable[[int], Any] | None = None) -> Any:
+    """Ruby ``Integer#downto`` — calls ``func(i)`` for i in start..end (descending), or returns an Array enumerator."""
+    if func is None:
+        from ..ruby.array import Array
+
+        return Array(range(int(start), int(end) - 1, -1))
+    return each(range(int(start), int(end) - 1, -1), func)

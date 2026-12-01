@@ -269,7 +269,7 @@ class SnakeOilTranspilerBase:
             for child in node.children:
                 if not child.is_named:
                     continue
-                if child.type == "assignment":
+                if child.type in ("assignment", "operator_assignment"):
                     left = child.child_by_field_name("left")
                     if left and left.type == "constant":
                         cname = self.sanitize_name(self.get_text(left))

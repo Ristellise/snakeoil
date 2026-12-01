@@ -237,41 +237,91 @@ class Thread:
         return Thread()
 
 
-class FileTest(metaclass=RubyClassMeta):
-    """Ruby ``FileTest`` module — file test functions.
-
-    All methods return safe defaults for crash-free execution (files don't
-    exist on disk in the transpiled environment).
+def _is_save_relative_path(norm_rel: str) -> bool:
+    """Return True for relative save-data paths (e.g. ``Save01.rvdata2``) that
+    live exclusively inside ``<game_dir>/.snakeoil/saves/`` so SnakeOil never
+    clobbers or misreads incompatible Windows Ruby Marshal saves in ``<game_dir>``.
     """
+    low = norm_rel.lstrip("./").lower()
+    if low.startswith(("data/", "graphics/", "audio/", "movies/", "fonts/")):
+        return False
+    base = low.rsplit("/", 1)[-1]
+    return base.startswith("save") or base.endswith((".rvdata2", ".rvdata", ".rxdata"))
+
+
+def _get_saves_dir() -> str:
+    """Return ``<game_dir>/.snakeoil/saves`` when a game dir is active, else ``""``."""
+    import os
+
+    from . import archive
+
+    game_dir = archive.get_game_dir()
+    if not game_dir:
+        return ""
+    return os.path.join(game_dir, ".snakeoil", "saves")
+
+
+def _resolve_game_path(path: Any, *, for_write: bool = False) -> str:
+    """Resolve a Ruby ``File``/``FileTest``/``Dir`` path against the active game.
+
+    - Absolute paths (and runs with no active game dir) pass through as-is.
+    - Writes (and deletes/mkdir) always go to ``<game_dir>/.snakeoil/saves/``
+      so SnakeOil never mutates the original game folder or its own repo cwd.
+    - Reads check ``<game_dir>/.snakeoil/saves/`` first, then fall back to
+      ``<game_dir>/`` (with case-insensitive lookup) for non-save game assets.
+    """
+    import os
+
+    from . import archive
+
+    p = str(path).replace("\\", "/")
+    if os.path.isabs(p):
+        return p
+    game_dir = archive.get_game_dir()
+    if not game_dir:
+        return p
+    saves_dir = os.path.join(game_dir, ".snakeoil", "saves")
+    in_saves = os.path.join(saves_dir, p)
+    if for_write or _is_save_relative_path(p) or os.path.exists(in_saves):
+        return in_saves
+    in_game = os.path.join(game_dir, p)
+    if os.path.exists(in_game):
+        return in_game
+    loose = archive.resolve_loose(p)
+    return loose if loose else in_game
+
+
+class FileTest(metaclass=RubyClassMeta):
+    """Ruby ``FileTest`` module — file test functions."""
 
     @staticmethod
     def exist(filename: str) -> bool:
-        """Ruby ``FileTest.exist?`` — always False (no real files)."""
+        """Ruby ``FileTest.exist?``."""
         import os
 
-        return os.path.exists(str(filename))
+        return os.path.exists(_resolve_game_path(filename))
 
     @staticmethod
     def directory(filename: str) -> bool:
-        """Ruby ``FileTest.directory?`` — always False."""
+        """Ruby ``FileTest.directory?``."""
         import os
 
-        return os.path.isdir(str(filename))
+        return os.path.isdir(_resolve_game_path(filename))
 
     @staticmethod
     def file(filename: str) -> bool:
-        """Ruby ``FileTest.file?`` — always False."""
+        """Ruby ``FileTest.file?``."""
         import os
 
-        return os.path.isfile(str(filename))
+        return os.path.isfile(_resolve_game_path(filename))
 
     @staticmethod
     def size(filename: str) -> int:
-        """Ruby ``FileTest.size`` — returns 0."""
+        """Ruby ``FileTest.size``."""
         import os
 
         try:
-            return os.path.getsize(str(filename))
+            return os.path.getsize(_resolve_game_path(filename))
         except OSError:
             return 0
 
@@ -349,9 +399,11 @@ class File(metaclass=RubyClassMeta):
         """Ruby ``File.expand_path(path[, dir])`` — absolute path."""
         import os
 
+        from . import archive
+
         p = str(path).replace("\\", "/")
         if not os.path.isabs(p):
-            base = str(default_dir) if default_dir else os.getcwd()
+            base = str(default_dir) if default_dir else (archive.get_game_dir() or os.getcwd())
             p = os.path.join(base, p)
         return os.path.normpath(p)
 
@@ -366,7 +418,7 @@ class File(metaclass=RubyClassMeta):
 
         from engine.ruby import Time
 
-        return Time.at(os.path.getmtime(str(filename)))
+        return Time.at(os.path.getmtime(_resolve_game_path(filename)))
 
     @staticmethod
     def delete(*filenames: str) -> int:
@@ -376,7 +428,7 @@ class File(metaclass=RubyClassMeta):
         count = 0
         for f in filenames:
             try:
-                os.remove(str(f))
+                os.remove(_resolve_game_path(f, for_write=True))
                 count += 1
             except OSError:
                 pass
@@ -412,8 +464,9 @@ class File(metaclass=RubyClassMeta):
             base_mode = "r"
         py_mode = base_mode + "b"
 
-        path_str = str(filename).replace("\\", "/")
-        if any(c in base_mode for c in ("w", "a", "+")):
+        is_write = any(c in base_mode for c in ("w", "a", "+"))
+        path_str = _resolve_game_path(filename, for_write=is_write)
+        if is_write:
             parent = os.path.dirname(path_str)
             if parent:
                 os.makedirs(parent, exist_ok=True)
@@ -429,23 +482,10 @@ class File(metaclass=RubyClassMeta):
                 f.close()
         return f
 
-    @_classmethod(prior=None)
     def read(self: Any, *args: Any) -> Any:
-        """Ruby ``File.read(path)`` (class) and ``file.read([length])`` (instance)."""
+        """Ruby ``file.read([length])`` (instance method)."""
         from engine.ruby.string import RubyString
 
-        # Class method call: File.read("path")
-        if isinstance(self, type) or not hasattr(self, "_fp"):
-            if not args:
-                return RubyString("")
-            with File.open(args[0], "rb") as fp_obj:
-                raw = fp_obj._fp.read()
-            try:
-                return RubyString(raw.decode("utf-8"))
-            except UnicodeDecodeError:
-                return RubyString(raw.decode("latin-1"))
-
-        # Instance method call: f.read([n])
         fp = getattr(self, "_fp", None)
         if fp is None or fp.closed:
             return RubyString("")
@@ -455,22 +495,37 @@ class File(metaclass=RubyClassMeta):
         except UnicodeDecodeError:
             return RubyString(raw.decode("latin-1"))
 
-    @_classmethod(prior=None)
-    def write(self: Any, *args: Any) -> int:
-        """Ruby ``File.write(path, data)`` (class) and ``file.write(data)`` (instance)."""
-        if isinstance(self, type) or not hasattr(self, "_fp"):
-            if len(args) < 2:
-                return 0
-            path, data = args[0], args[1]
-            with File.open(path, "wb") as fp_obj:
-                return fp_obj.write(data)
+    @_classmethod(prior=read)
+    def read(cls: Any, *args: Any) -> Any:  # noqa: F811
+        """Ruby ``File.read(path)`` (class method)."""
+        from engine.ruby.string import RubyString
 
+        if not args:
+            return RubyString("")
+        with File.open(args[0], "rb") as fp_obj:
+            raw = fp_obj._fp.read()
+        try:
+            return RubyString(raw.decode("utf-8"))
+        except UnicodeDecodeError:
+            return RubyString(raw.decode("latin-1"))
+
+    def write(self: Any, *args: Any) -> int:
+        """Ruby ``file.write(data)`` (instance method)."""
         fp = getattr(self, "_fp", None)
         if fp is None or fp.closed or not args:
             return 0
         data = args[0]
         raw = data if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8")
         return fp.write(raw)
+
+    @_classmethod(prior=write)
+    def write(cls: Any, *args: Any) -> int:  # noqa: F811
+        """Ruby ``File.write(path, data)`` (class method)."""
+        if len(args) < 2:
+            return 0
+        path, data = args[0], args[1]
+        with File.open(path, "wb") as fp_obj:
+            return fp_obj.write(data)
 
     def close(self) -> None:
         """Close the underlying file handle."""
@@ -517,7 +572,7 @@ class Dir(metaclass=RubyClassMeta):
         from engine.ruby.string import RubyString
 
         try:
-            return Array(["." , ".."] + [RubyString(x) for x in os.listdir(str(path))])
+            return Array([".", ".."] + [RubyString(x) for x in os.listdir(_resolve_game_path(path))])
         except OSError:
             return Array()
 
@@ -525,11 +580,31 @@ class Dir(metaclass=RubyClassMeta):
     def glob(pattern: str) -> Any:
         """Ruby ``Dir.glob`` — expand a glob pattern and return matches."""
         import glob as _glob
+        import os
 
         from engine.ruby.array import Array
         from engine.ruby.string import RubyString
 
-        return Array(RubyString(p) for p in sorted(_glob.glob(str(pattern))))
+        from . import archive
+
+        pat = str(pattern).replace("\\", "/")
+        game_dir = archive.get_game_dir()
+        if not os.path.isabs(pat) and game_dir:
+            saves_dir = _get_saves_dir()
+            results: list[str] = []
+            seen: set[str] = set()
+            roots = [saves_dir] if _is_save_relative_path(pat) else [saves_dir, game_dir]
+            for root in roots:
+                if not root or not os.path.isdir(root):
+                    continue
+                for m in sorted(_glob.glob(os.path.join(root, pat))):
+                    rel = os.path.relpath(m, root).replace("\\", "/")
+                    if rel not in seen:
+                        seen.add(rel)
+                        results.append(rel)
+            return Array(RubyString(p) for p in sorted(results))
+
+        return Array(RubyString(p) for p in sorted(_glob.glob(pat)))
 
     @classmethod
     def __class_getitem__(cls, pattern: str) -> Any:
@@ -540,7 +615,7 @@ class Dir(metaclass=RubyClassMeta):
         """Ruby ``Dir.mkdir(path[, mode])`` — create directory."""
         import os
 
-        os.makedirs(str(path).replace("\\", "/"), exist_ok=True)
+        os.makedirs(_resolve_game_path(path, for_write=True), exist_ok=True)
         return 0
 
 
