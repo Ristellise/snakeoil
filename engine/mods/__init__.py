@@ -42,6 +42,14 @@ def configure(spec: str | None) -> list[str]:
                     f"[Mods] Unknown mod '{tok}' (available: {', '.join(MOD_SPECS)})",
                     file=sys.stderr,
                 )
+    if "upscale" in _active:
+        from . import upscale
+
+        upscale.install()
+    else:
+        from . import upscale
+
+        upscale.uninstall()
     return sorted(_active)
 
 

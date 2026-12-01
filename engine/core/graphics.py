@@ -97,14 +97,7 @@ class Graphics(metaclass=_GraphicsMeta):
         Graphics._width = width
         Graphics._height = height
         try:
-            from engine import mods
-
-            if mods.enabled("upscale") and _state._window is not None:
-                from engine.mods.upscale import ensure_window_upscaled
-
-                ensure_window_upscaled(_state._window.window, width, height)
-            else:
-                _state._window.size = (width, height)
+            _state._window.size = (width, height)
         except Exception:
             pass  # Window not yet created — ignore
 
@@ -153,16 +146,10 @@ class Graphics(metaclass=_GraphicsMeta):
         ):
             return
 
-        sdlr = _state._renderer.sdlrenderer
-        fb_tex: Any = None
-        if mods.enabled("upscale"):
-            from engine.mods.upscale import begin_frame
-
-            sdl_win = _state._window.window if _state._window is not None else None
-            fb_tex = begin_frame(sdlr, sdl_win, Graphics._width, Graphics._height)
-
         _state._renderer.clear(sdl2.ext.Color(0, 0, 0))
-        sdl2.SDL_SetRenderDrawBlendMode(sdlr, sdl2.SDL_BLENDMODE_BLEND)
+        sdl2.SDL_SetRenderDrawBlendMode(
+            _state._renderer.sdlrenderer, sdl2.SDL_BLENDMODE_BLEND
+        )
 
         from .renderables import Viewport
 
@@ -177,6 +164,7 @@ class Graphics(metaclass=_GraphicsMeta):
 
         active_elements = [e for e in _state._elements if not e.disposed()]
         active_elements.sort(key=_sort_key)
+        sdlr = _state._renderer.sdlrenderer
         active_clip_vp: Any = None
         map_zoom = get_map_zoom()
         active_scale: float = 1.0
@@ -228,7 +216,7 @@ class Graphics(metaclass=_GraphicsMeta):
         if mods.enabled("bloom"):
             from engine.mods.bloom import apply_bloom
 
-            apply_bloom(sdlr, Graphics._width, Graphics._height, target_tex=fb_tex)
+            apply_bloom(sdlr, Graphics._width, Graphics._height, target_tex=None)
 
         # Brightness overlay (dim the screen if brightness < 255)
         # If frozen via Graphics.freeze, overlay the frozen snapshot texture
@@ -237,7 +225,7 @@ class Graphics(metaclass=_GraphicsMeta):
                 Graphics._frozen_texture, int(Graphics._frozen_alpha)
             )
             sdl2.SDL_RenderCopy(
-                sdlr,
+                _state._renderer.sdlrenderer,
                 Graphics._frozen_texture,
                 None,
                 None,
@@ -251,17 +239,12 @@ class Graphics(metaclass=_GraphicsMeta):
                 sdl2.ext.Color(0, 0, 0, alpha),
             )
 
-        # Save any queued screenshots at crisp native resolution before upscaling
+        # Save any queued screenshots before SDL_RenderPresent swaps the backbuffer
         if Graphics._pending_screenshots:
             paths = list(Graphics._pending_screenshots)
             Graphics._pending_screenshots.clear()
             for spath in paths:
                 Graphics._write_screenshot(spath)
-
-        if fb_tex is not None:
-            from engine.mods.upscale import present_upscaled
-
-            present_upscaled(sdlr, Graphics._width, Graphics._height)
 
         _state._renderer.present()
 
@@ -308,16 +291,9 @@ class Graphics(metaclass=_GraphicsMeta):
         )
         if not surface:
             return
-        sdlr = _state._renderer.sdlrenderer
-        from engine import mods
-        from engine.mods.upscale import get_framebuffer_texture
-
-        fb_tex = get_framebuffer_texture() if mods.enabled("upscale") else None
         try:
-            if fb_tex is not None:
-                sdl2.SDL_SetRenderTarget(sdlr, fb_tex)
             res = sdl2.SDL_RenderReadPixels(
-                sdlr,
+                _state._renderer.sdlrenderer,
                 None,
                 sdl2.SDL_PIXELFORMAT_ARGB8888,
                 surface.contents.pixels,
@@ -327,14 +303,14 @@ class Graphics(metaclass=_GraphicsMeta):
                 Graphics._frozen_pixels = ctypes.string_at(
                     surface.contents.pixels, h * surface.contents.pitch
                 )
-                tex = sdl2.SDL_CreateTextureFromSurface(sdlr, surface)
+                tex = sdl2.SDL_CreateTextureFromSurface(
+                    _state._renderer.sdlrenderer, surface
+                )
                 if tex:
                     sdl2.SDL_SetTextureBlendMode(tex, sdl2.SDL_BLENDMODE_BLEND)
                     Graphics._frozen_texture = tex
                     Graphics._frozen_alpha = 255
         finally:
-            if fb_tex is not None:
-                sdl2.SDL_SetRenderTarget(sdlr, None)
             sdl2.SDL_FreeSurface(surface)
 
     @staticmethod

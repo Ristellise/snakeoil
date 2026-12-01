@@ -552,14 +552,6 @@ class Bitmap:
             sdl2.SDL_FillRect(self._sdl_surface, rect, color)
         self._cached_texture = None
 
-    def blur(self) -> None:
-        """Ruby ``Bitmap#blur`` — apply a blur effect. No-op for now."""
-        pass
-
-    def radial_blur(self, angle: int = 0, division: int = 6) -> None:
-        """Ruby ``Bitmap#radial_blur`` — radial blur. No-op for now."""
-        pass
-
     def font(self) -> Font:
         """The font used by ``draw_text``. Lazily created on first access."""
         if self._font is None:
