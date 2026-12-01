@@ -85,8 +85,19 @@ def maybe_render_foot_shadow(
         if int(sprite.__dict__.get("_bush_depth") or 0) > 0:
             return
         cname = str(getattr(char, "_character_name", "") or "")
-        # Skip empty graphics and RGSS3 '!' object sprites (doors, chests, flames, crystals)
-        if not cname or cname.startswith("!"):
+        # Skip empty graphics and RGSS3 '!' / '!$' object sprites (doors, chests, billboards, arrows)
+        if not cname or cname.lstrip("$").startswith("!"):
+            return
+        # Only normal character-layer entities (priority_type == 1) cast foot shadows;
+        # priority_type == 0 ("Below characters") are flat floor props (starfish, rugs, traps).
+        if int(char.__dict__.get("_priority_type", 1)) != 1:
+            return
+        # Skip direction-locked static prop events (shells, cones, wall stickers, parked props)
+        if (
+            type(char).__name__ == "Game_Event"
+            and bool(char.__dict__.get("_direction_fix", False))
+            and not bool(char.__dict__.get("_step_anime", False))
+        ):
             return
         # Skip jumping characters high in the air? Actually shrinking shadow slightly on jump looks great!
         jump_h = 0
