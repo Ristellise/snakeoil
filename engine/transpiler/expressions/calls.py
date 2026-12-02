@@ -430,8 +430,11 @@ class _CallExpressions:
         # Must be checked BEFORE size/to_s routing so that
         # ``b.font.size = 24`` stays an attribute assignment, not ``len = 24``.
         if is_lhs:
+            raw_method = self.get_text(method_node) if method_node else ""
             attr_name = (
-                method[4:] if method.startswith("set_") else method.rstrip("=")
+                self.sanitize_name(raw_method[:-1])
+                if raw_method.endswith("=")
+                else method
             )
             if recv_expr:
                 return ast.Attribute(

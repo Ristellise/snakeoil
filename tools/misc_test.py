@@ -805,6 +805,22 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         self.assertEqual(str(ns["s_ex"]), "bc")
         self.assertEqual(list(ns["a_tail"]), [20, 30, 40])
 
+    def test_attr_starting_with_set_not_stripped_on_assign(self) -> None:
+        out = transpile(
+            "class Holder\n"
+            "  attr_accessor :set_damage\n"
+            "  def initialize; @set_damage = true; end\n"
+            "end\n"
+            "h = Holder.new\n"
+            "before = h.set_damage\n"
+            "h.set_damage = false\n"
+            "after = h.set_damage\n"
+        )
+        ns = exec_namespace()
+        exec(out, ns)
+        self.assertTrue(ns["before"])
+        self.assertFalse(ns["after"])
+
     def test_renderable_rgss_props_isolated_from_ruby_ivars(self) -> None:
         from engine.core.renderables import Sprite, Window
 
