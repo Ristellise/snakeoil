@@ -27,7 +27,14 @@ def _make_callable(value: Any) -> Any:
     cls = _callable_class_cache.get(base)
     if cls is None:
         try:
-            cls = type("_C", (base,), {"__call__": lambda self, *a, **k: self})
+            cls = type(
+                "_C",
+                (base,),
+                {
+                    "__call__": lambda self, *a, _b=base, **k: _b(self),
+                    "__reduce__": lambda self, _b=base: (_b, (_b(self),)),
+                },
+            )
             _callable_class_cache[base] = cls
         except (TypeError, ValueError):
             return lambda *a, _v=value, **k: _v

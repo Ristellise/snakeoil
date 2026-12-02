@@ -42,7 +42,14 @@ def _make_callable(value: Any) -> Any:
     cls = _callable_class_cache.get(base)
     if cls is None:
         try:
-            cls = type("_C", (base,), {"__call__": lambda self, *a, **k: self})
+            cls = type(
+                "_C",
+                (base,),
+                {
+                    "__call__": lambda self, *a, _b=base, **k: _b(self),
+                    "__reduce__": lambda self, _b=base: (_b, (_b(self),)),
+                },
+            )
             _callable_class_cache[base] = cls
         except (TypeError, ValueError):
             return lambda *a, _v=value, **k: value
@@ -93,7 +100,11 @@ class _GraphicsMeta(RubyClassMeta):
     def __setattr__(cls, name: str, value: Any) -> None:
         if name in cls._props:
             if name == "brightness":
-                value = max(0, min(255, int(value)))
+                value = max(0, min(255, int(value))) if value is not None else 255
+            elif name == "frame_count":
+                value = int(value) if value is not None else 0
+            elif name == "frame_rate":
+                value = int(value) if value is not None else 60
             cls._props[name] = value
         else:
             super().__setattr__(name, value)
