@@ -120,6 +120,17 @@ def maybe_render_foot_shadow(
     # 2. Battle enemies / battlers (Sprite_Battler)
     battler = sprite.__dict__.get("_battler")
     if battler is not None or "Battler" in cls_name:
+        if dst_w < 16 or dst_h < 16:
+            return
+        if battler is not None:
+            bname = str(getattr(battler, "_battler_name", "") or "")
+            if not bname and hasattr(battler, "battler_name"):
+                try:
+                    bname = str(battler.battler_name() or "")
+                except Exception:
+                    bname = ""
+            if not bname:
+                return
         tex = _get_shadow_texture(sdlr)
         if not tex:
             return
