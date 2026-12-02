@@ -1525,8 +1525,10 @@ class Tilemap(Renderable):
                     tx_ptr = sheet_tex[s_idx]
                     q = tbl[pat % len(tbl)]
                     # RGSS3 table-counter (0x0080) bottom edge: shift bottom quarters
-                    # down 8px into the tile below and bridge the 8px gap with row 4
-                    # tabletop surface (no duplicated skirt/legs).
+                    # down 8px into the floor tile below and bridge the 8px gap with
+                    # row 4 tabletop surface. Skip the overhang when the tile below
+                    # is another table or an A3/A4 wall/ceiling tile so tables don't
+                    # bleed into solid walls.
                     is_table_edge = False
                     if (
                         s_idx == 1
@@ -1534,12 +1536,15 @@ class Tilemap(Renderable):
                         and (flags_data[tid] & 0x0080) != 0
                         and q[2][1] == 5
                     ):
-                        below_same = False
+                        below_blocks = False
                         if ty_map + 1 < mh:
                             btid = md[tx_map, ty_map + 1, z_layer]
                             if btid > 0 and btid < flags_len and (flags_data[btid] & 0x0080) != 0:
-                                below_same = True
-                        is_table_edge = not below_same
+                                below_blocks = True
+                            btid0 = md[tx_map, ty_map + 1, 0]
+                            if 4352 <= btid0 < 8192:
+                                below_blocks = True
+                        is_table_edge = not below_blocks
 
                     for qi, (ox_q, oy_q) in enumerate(((0, 0), (16, 0), (0, 16), (16, 16))):
                         if is_table_edge and qi >= 2:

@@ -1162,10 +1162,12 @@ def _gfx_update() -> None:
     from engine.core import _state
     from engine.core import input as _inp
     from engine.core.graphics import Graphics
+    from engine.core import debug_hud
     from engine.mods.runtime import is_turbo_active
 
     _state._frame_count += 1
     Graphics._props["frame_count"] = _state._frame_count
+    debug_hud.begin_render()
 
     fc = int(Graphics._props.get("frame_count", 0))
     turbo = is_turbo_active()
@@ -1188,6 +1190,7 @@ def _gfx_update() -> None:
     ow, oh = max(1, out_w.value), max(1, out_h.value)
 
     render_frame_to_target(None, ow, oh)
+    debug_hud.end_render_and_draw(sdlr)
 
     if Graphics._pending_screenshots:
         paths = list(Graphics._pending_screenshots)
@@ -1210,6 +1213,7 @@ def _gfx_update() -> None:
         if elapsed < target_delay:
             time.sleep(target_delay - elapsed)
     Graphics._last_time = time.time()
+    debug_hud.end_present()
 
 
 def _write_upscaled_screenshot(path: str, w: int, h: int) -> None:

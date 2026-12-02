@@ -151,6 +151,10 @@ class Graphics(metaclass=_GraphicsMeta):
         _state._frame_count += 1
         Graphics._props["frame_count"] = _state._frame_count
 
+        from engine.core import debug_hud
+
+        debug_hud.begin_render()
+
         # --- Rendering ---
         from engine import mods
         from engine.mods.runtime import (
@@ -255,6 +259,8 @@ class Graphics(metaclass=_GraphicsMeta):
                 sdl2.ext.Color(0, 0, 0, alpha),
             )
 
+        debug_hud.end_render_and_draw(sdlr)
+
         # Save any queued screenshots before SDL_RenderPresent swaps the backbuffer
         if Graphics._pending_screenshots:
             paths = list(Graphics._pending_screenshots)
@@ -280,6 +286,7 @@ class Graphics(metaclass=_GraphicsMeta):
             if elapsed < target_delay:
                 time.sleep(target_delay - elapsed)
         Graphics._last_time = time.time()
+        debug_hud.end_present()
 
     _frozen_texture: Any = None
     _frozen_pixels: bytes | None = None

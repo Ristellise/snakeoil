@@ -35,6 +35,10 @@ def handle_sdl_event(event: Any) -> None:
     if event.type == sdl2.SDL_KEYDOWN:
         sym = event.key.keysym.sym
         repeat = bool(event.key.repeat)
+        if sym == sdl2.SDLK_F3 and not repeat:
+            from engine.core import debug_hud
+
+            debug_hud.toggle()
         if enabled("turbo"):
             if sym == sdl2.SDLK_TAB:
                 _turbo_held = True

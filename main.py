@@ -201,6 +201,9 @@ def load_scripts(
     # superclass via ``globals().get('RPG__Bar', ...)``.
     from engine.rgss import rpg as _rpg_data
     shared_namespace.update(_rpg_data.FLAT_NAMES)
+    from engine.core import _state as _core_state
+
+    _core_state._shared_ns = shared_namespace
 
     # Sort files to ensure predictable execution order
     files = sorted([f for f in os.listdir(scripts_dir) if f.endswith(".py")])
