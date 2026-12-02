@@ -1017,7 +1017,7 @@ def render_frame_to_target(
     """Render the complete scene (Sharp-Bilinear world + HiDPI UI) onto `out_tex` (`out_w x out_h`)."""
     from engine import mods
     from engine.core import _state
-    from engine.core.graphics import Graphics
+    from engine.core.graphics import Graphics, _element_sort_key
     from engine.core.renderables import Sprite, Viewport, Window
     from engine.mods.runtime import get_map_zoom, render_xray_overlay
 
@@ -1025,23 +1025,14 @@ def render_frame_to_target(
     gw, gh = Graphics._width, Graphics._height
     fb_tex = _ensure_fb_tex(sdlr, gw, gh)
 
-    def _sort_key(e: Any) -> tuple[int, int, int]:
-        if isinstance(e, Viewport):
-            return (int(e._z), 10**8, 0)
-        vp = getattr(e, "_viewport", None)
-        ey = int(getattr(e, "_y", 0) or 0)
-        if vp is not None:
-            return (int(vp._z), int(e._z), ey)
-        return (int(e._z), 10**8 + 1, ey)
-
     active_elements = [e for e in _state._elements if not e.disposed()]
-    active_elements.sort(key=_sort_key)
+    active_elements.sort(key=_element_sort_key)
 
     # Filter to visible elements in visible viewports
     visible_elements: list[Any] = []
     for el in active_elements:
         vp = getattr(el, "_viewport", None)
-        if vp is not None and (vp.disposed() or not vp._visible):
+        if vp is not None and (vp.disposed() or not vp._visible or getattr(vp, "_flash_hide", False)):
             continue
         if not el.visible():
             continue

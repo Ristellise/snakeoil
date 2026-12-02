@@ -1286,6 +1286,32 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         self.assertTrue(ns7["bt_ok"])
         self.assertTrue(ns7["reset_ok"])
 
+        # 15. RGSS3 z-order: creation order for equal-z Viewports/Windows,
+        #     y-sort only for Sprites
+        from engine.core.graphics import _element_sort_key
+        from engine.core.renderables import Window as _Window
+
+        w_early = _Window(0, 0, 100, 100)  # z=100, no viewport, created BEFORE vp_info
+        vp_info = _Viewport(0, 0, 640, 480)
+        vp_info.z = 100
+        w_in_vp = _Window(0, 0, 100, 100)
+        w_in_vp.viewport = vp_info  # z=100, inside vp_info
+        w_late = _Window(0, 0, 100, 100)  # z=100, no viewport, created AFTER vp_info
+        s_top = _Sprite(vp_info)
+        s_top.z = 50
+        s_top.y = 10
+        s_bot = _Sprite(vp_info)
+        s_bot.z = 50
+        s_bot.y = 200
+        try:
+            self.assertLess(_element_sort_key(w_early), _element_sort_key(w_in_vp))
+            self.assertLess(_element_sort_key(w_in_vp), _element_sort_key(vp_info))
+            self.assertLess(_element_sort_key(vp_info), _element_sort_key(w_late))
+            self.assertLess(_element_sort_key(s_top), _element_sort_key(s_bot))
+        finally:
+            for obj in (w_early, w_in_vp, w_late, s_top, s_bot, vp_info):
+                obj.dispose()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

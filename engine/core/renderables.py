@@ -21,6 +21,16 @@ from .font import Font, _make_callable
 from engine.debug_stub import stub_log
 
 
+_creation_seq: int = 0
+
+
+def _next_creation_id() -> int:
+    """Return a monotonically increasing creation timestamp for RGSS3 z-order."""
+    global _creation_seq
+    _creation_seq += 1
+    return _creation_seq
+
+
 class Viewport:
     """A rectangular clipping region with its own z-order and offset.
 
@@ -47,6 +57,7 @@ class Viewport:
         self._flash_duration: int = 0
         self._flash_max_duration: int = 1
         self._flash_hide: bool = False
+        self._creation_id: int = _next_creation_id()
         _state._elements.append(self)
 
     def __getattr__(self, name: str) -> Any:
@@ -758,6 +769,7 @@ class Renderable(RubyObject, metaclass=RubyClassMeta):
         self.oy = 0
         self.visible = True
         self.disposed = False
+        self._creation_id: int = _next_creation_id()
         _state._elements.append(self)
 
     def object_id(self) -> int:

@@ -52,6 +52,31 @@ def _make_callable(value: Any) -> Any:
         return lambda *a, _v=value, **k: value
 
 
+def _element_sort_key(e: Any) -> tuple[int, int, int, int, int, int, int]:
+    """RGSS3 draw-order sort key.
+
+    Top-level objects (``Viewport``s and viewport-less ``Renderable``s) sort by
+    ``(z, y_if_sprite, creation_id)``. Inside a ``Viewport``, children draw
+    before the viewport's own color/tone/flash overlay (stage 0 vs 1), sorted
+    by ``(child_z, child_y_if_sprite, child_creation_id)``.
+
+    Per ``.tmp/rgss/gc_sprite.html``, ``gc_window.html``, ``gc_viewport.html``:
+    only ``Sprite`` tie-breaks equal ``z`` by ``y``; ``Window``, ``Viewport``,
+    ``Plane``, and ``Tilemap`` tie-break strictly by creation order.
+    """
+    from .renderables import Sprite, Viewport
+
+    cid = int(getattr(e, "_creation_id", 0))
+    if isinstance(e, Viewport):
+        return (int(getattr(e, "_z", 0)), 0, cid, 1, 0, 0, 0)
+    ey = int(getattr(e, "_y", 0) or 0) if isinstance(e, Sprite) else 0
+    vp = getattr(e, "_viewport", None)
+    if vp is not None:
+        vp_cid = int(getattr(vp, "_creation_id", 0))
+        return (int(getattr(vp, "_z", 0)), 0, vp_cid, 0, int(getattr(e, "_z", 0)), ey, cid)
+    return (int(getattr(e, "_z", 0)), ey, cid, 0, 0, 0, 0)
+
+
 class _GraphicsMeta(RubyClassMeta):
     """Metaclass making ``frame_count``/``frame_rate``/``brightness`` callable+assignable."""
 
@@ -153,17 +178,8 @@ class Graphics(metaclass=_GraphicsMeta):
 
         from .renderables import Viewport
 
-        def _sort_key(e: Any) -> tuple[int, int, int]:
-            if isinstance(e, Viewport):
-                return (int(e._z), 10**8, 0)
-            vp = getattr(e, "_viewport", None)
-            ey = int(getattr(e, "_y", 0) or 0)
-            if vp is not None:
-                return (int(vp._z), int(e._z), ey)
-            return (int(e._z), 10**8 + 1, ey)
-
         active_elements = [e for e in _state._elements if not e.disposed()]
-        active_elements.sort(key=_sort_key)
+        active_elements.sort(key=_element_sort_key)
         sdlr = _state._renderer.sdlrenderer
         active_clip_vp: Any = None
         map_zoom = get_map_zoom()
@@ -446,19 +462,10 @@ class Graphics(metaclass=_GraphicsMeta):
             )
             from .renderables import Viewport
 
-            def _sort_key(e: Any) -> tuple[int, int, int]:
-                if isinstance(e, Viewport):
-                    return (int(getattr(e, "_z", 0)), 10**8, 0)
-                vp = getattr(e, "_viewport", None)
-                ey = int(getattr(e, "_y", 0) or 0)
-                if vp is not None:
-                    return (int(getattr(vp, "_z", 0)), int(getattr(e, "_z", 0)), ey)
-                return (int(getattr(e, "_z", 0)), 10**8 + 1, ey)
-
             active_elements = [
                 e for e in _state._elements if not getattr(e, "_disposed", False)
             ]
-            active_elements.sort(key=_sort_key)
+            active_elements.sort(key=_element_sort_key)
             for element in active_elements:
                 try:
                     vp = getattr(element, "_viewport", None)
@@ -549,17 +556,8 @@ class Graphics(metaclass=_GraphicsMeta):
             sdl2.SDL_RenderClear(sdlr)
             sdl2.SDL_SetRenderDrawBlendMode(sdlr, sdl2.SDL_BLENDMODE_BLEND)
 
-            def _sort_key(e: Any) -> tuple[int, int, int]:
-                if isinstance(e, Viewport):
-                    return (int(e._z), 10**8, 0)
-                vp = getattr(e, "_viewport", None)
-                ey = int(getattr(e, "_y", 0) or 0)
-                if vp is not None:
-                    return (int(vp._z), int(e._z), ey)
-                return (int(e._z), 10**8 + 1, ey)
-
             active_elements = [e for e in _state._elements if not e.disposed()]
-            active_elements.sort(key=_sort_key)
+            active_elements.sort(key=_element_sort_key)
             for element in active_elements:
                 vp = getattr(element, "_viewport", None)
                 if vp is not None and (vp.disposed() or not vp._visible or getattr(vp, "_flash_hide", False)):
