@@ -111,6 +111,9 @@ class Array(list):
             if 0 <= index < len(self):
                 return list.__getitem__(self, index)
             return None
+        if isinstance(index, range):
+            stop = None if (index.stop == 0 and index.start > 0) else index.stop
+            return Array(list.__getitem__(self, slice(index.start, stop)))
         result = list.__getitem__(self, index)
         if isinstance(result, list) and not isinstance(result, Array):
             return Array(result)

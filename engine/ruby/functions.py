@@ -239,6 +239,15 @@ def _break_block(value: Any = None) -> Any:
     raise BreakFromBlock(value)
 
 
+def _ruby_slice(start: Any, end: Any, inclusive: bool = True) -> slice:
+    """Build a Python ``slice`` from a Ruby range subscript ``obj[a..b]`` / ``obj[a...b]``."""
+    if not inclusive:
+        return slice(start, end)
+    if end == -1:
+        return slice(start, None)
+    return slice(start, end + 1)
+
+
 def _aset(obj: list | dict, idx: Any, value: Any) -> Any:
     """Ruby-style subscript assignment: auto-extends lists, passes through dicts.
 
@@ -294,14 +303,21 @@ def _augassign_attr(obj: Any, attr: str, op: str, value: Any) -> Any:
     return new
 
 
-def _register_scoped(chain: list[str], cls: type) -> None:
+def _register_scoped(
+    chain: list[str], cls: type, *, caller_globals: dict[str, Any] | None = None
+) -> None:
     """Register a scoped class/module (``A::B::C``) into its nested namespace."""
     if len(chain) < 2:
         return
     import sys
-    from .metaprogramming import RubyObject, _reopen_class
+    from .metaprogramming import (
+        RubyObject,
+        _OBJECT_INCLUDED_MODULES,
+        _reopen_class,
+    )
 
-    caller_globals = sys._getframe(1).f_globals
+    if caller_globals is None:
+        caller_globals = sys._getframe(1).f_globals
     obj: Any = caller_globals.get(chain[0])
     if obj is None:
         obj = type(chain[0], (RubyObject,), {})
@@ -320,24 +336,69 @@ def _register_scoped(chain: list[str], cls: type) -> None:
         merged = _reopen_class(cls, existing)
         setattr(obj, leaf_name, merged)
         caller_globals["__".join(chain)] = merged
+        final_cls = merged
     else:
         setattr(obj, leaf_name, cls)
+        final_cls = cls
+    # If the parent module was included into Object (e.g. `Object.__send__(:include, BaseExModules)`),
+    # publish the newly defined constant into RubyObject and top-level globals.
+    if obj in _OBJECT_INCLUDED_MODULES:
+        if not hasattr(RubyObject, leaf_name):
+            type.__setattr__(RubyObject, leaf_name, final_cls)
+        caller_globals[leaf_name] = final_cls
 
 
 def _self_ref(class_name: str) -> Any:
-    """Resolve ``self`` at class body level to the class being defined.
+    """Resolve ``self`` at class/module body level to the live class being defined.
 
-    Ruby's ``self`` in a class body is the class itself. Python doesn't bind
-    the class until after the body executes, and ``_base_ClassName`` (the
-    previous opening) may not be in scope for nested classes. This helper
-    looks up the class or its base in the caller's globals, falling back to
-    ``object``. The value may be wrong for the first opening (returns the base
-    or ``object`` instead of the new class), but prevents NameError crashes.
+    Ruby's ``self`` in a class/module body is the class itself, even on the first
+    opening before the ``class`` block finishes. When reopening an existing class,
+    return it (synced with any newly defined class-body entries). On a first
+    opening, create a live stub class synced with ``f_locals``, store it as
+    ``_self_ref_stub`` so ``_reopen_class`` merges into it in-place, and bind it
+    in globals / scoped namespaces so ``eval("Mod::Const")`` and
+    ``Object.__send__(:include, self)`` see the real module immediately.
     """
     import sys
+    from .metaprogramming import RubyObject
 
-    g = sys._getframe(1).f_globals
-    return g.get(class_name, g.get(f"_base_{class_name}", object))
+    frame = sys._getframe(1)
+    g = frame.f_globals
+    loc = frame.f_locals
+
+    def _sync_locals(target: type) -> None:
+        for k, v in list(loc.items()):
+            if (
+                not k.startswith("__")
+                and not k.startswith("_base_")
+                and k != "_self_ref_stub"
+            ):
+                if k not in target.__dict__:
+                    try:
+                        type.__setattr__(target, k, v)
+                    except TypeError:
+                        pass
+
+    stub = loc.get("_self_ref_stub")
+    if isinstance(stub, type):
+        _sync_locals(stub)
+        return stub
+
+    existing = g.get(class_name)
+    if isinstance(existing, type):
+        _sync_locals(existing)
+        return existing
+
+    base = loc.get(f"_base_{class_name}", g.get(f"_base_{class_name}", RubyObject))
+    if not isinstance(base, type):
+        base = RubyObject
+    stub = type(class_name, (base,), {})
+    loc["_self_ref_stub"] = stub
+    g[class_name] = stub
+    if "__" in class_name:
+        _register_scoped(class_name.split("__"), stub, caller_globals=g)
+    _sync_locals(stub)
+    return stub
 
 
 import os as _os

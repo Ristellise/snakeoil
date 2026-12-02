@@ -72,6 +72,7 @@ from .routes.object import (
     route_dup_clone,
     route_equal,
     route_freeze,
+    route_frozen,
     route_is_a,
     route_nil,
 )
@@ -91,6 +92,7 @@ _CALL_DISPATCH_PRE: dict[str, object] = {
     "module_eval": route_eval,
     "define_method": route_eval,
     "freeze": route_freeze,
+    "frozen_is": route_frozen,
     "dup": route_dup_clone,
     "clone": route_dup_clone,
     "include": route_include_extend,
@@ -168,11 +170,26 @@ class _CallExpressions:
             named_children[1:] if target_node is not None else named_children
         )
         if idx_nodes:
-            idx_exprs = [self.resolve_expression(c) for c in idx_nodes]
-            if len(idx_exprs) == 1:
-                slice_node: ast.expr = idx_exprs[0]
+            if len(idx_nodes) == 1 and idx_nodes[0].type == "range":
+                rng = idx_nodes[0]
+                left = self.resolve_expression(rng.children[0])
+                right = (
+                    self.resolve_expression(rng.children[2])
+                    if len(rng.children) > 2
+                    else ast.Constant(value=0)
+                )
+                op = self.get_text(rng.children[1]) if len(rng.children) > 1 else ".."
+                slice_node: ast.expr = ast.Call(
+                    func=ast.Name(id="_ruby_slice", ctx=ast.Load()),
+                    args=[left, right, ast.Constant(value=(op == ".."))],
+                    keywords=[],
+                )
             else:
-                slice_node = ast.Tuple(elts=idx_exprs, ctx=ast.Load())
+                idx_exprs = [self.resolve_expression(c) for c in idx_nodes]
+                if len(idx_exprs) == 1:
+                    slice_node = idx_exprs[0]
+                else:
+                    slice_node = ast.Tuple(elts=idx_exprs, ctx=ast.Load())
             return ast.Subscript(
                 value=target,
                 slice=slice_node,

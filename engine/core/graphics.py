@@ -131,6 +131,11 @@ class Graphics(metaclass=_GraphicsMeta):
             pass  # Window not yet created — ignore
 
     @staticmethod
+    def play_movie(filename: str) -> None:
+        """Ruby ``Graphics.play_movie(filename)`` (RGSS3) — stub no-op."""
+        stub_log(f"Graphics.play_movie({filename!r})")
+
+    @staticmethod
     def init(
         width: int = 544, height: int = 416, title: str = "SnakeOil Engine"
     ) -> None:

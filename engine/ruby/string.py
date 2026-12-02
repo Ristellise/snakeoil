@@ -533,6 +533,9 @@ class RubyString(UserString):
             if 0 <= key < len(data):
                 return RubyString(data[key])
             return None
+        if isinstance(key, range):
+            stop = None if (key.stop == 0 and key.start > 0) else key.stop
+            return RubyString(data[slice(key.start, stop)])
         if isinstance(key, slice):
             return RubyString(data[key])
         return RubyString(data[key])

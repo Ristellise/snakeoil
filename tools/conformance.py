@@ -174,6 +174,7 @@ def build_namespace() -> dict:
         "_re_compile": ruby._re_compile,
         "_rescue": ruby._rescue,
         "_aset": ruby._aset,
+        "_ruby_slice": ruby._ruby_slice,
         "_ruby_truthy": ruby._ruby_truthy,
         "_cmp": ruby._cmp,
         "_ruby_div": ruby._ruby_div,

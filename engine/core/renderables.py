@@ -769,14 +769,14 @@ class Renderable(RubyObject, metaclass=RubyClassMeta):
     """
 
     def __init__(self, viewport: Viewport | None = None) -> None:
-        self.viewport = viewport
-        self.x = 0
-        self.y = 0
-        self.z = 0
-        self.ox = 0
-        self.oy = 0
-        self.visible = True
-        self.disposed = False
+        self._viewport = viewport
+        self._x = 0
+        self._y = 0
+        self._z = 0
+        self._ox = 0
+        self._oy = 0
+        self._visible = True
+        self._disposed = False
         self._creation_id: int = _next_creation_id()
         _state._elements.append(self)
 
@@ -898,23 +898,23 @@ class Sprite(Renderable):
 
     def __init__(self, viewport: Viewport | None = None) -> None:
         super().__init__(viewport)
-        self.src_rect = Rect(0, 0, 0, 0)
-        self.bitmap = None
-        self.opacity = 255
-        self.angle = 0
-        self.zoom_x = 1.0
-        self.zoom_y = 1.0
+        self._src_rect = Rect(0, 0, 0, 0)
+        self._bitmap = None
+        self._opacity = 255
+        self._angle = 0
+        self._zoom_x = 1.0
+        self._zoom_y = 1.0
         # RGSS Sprite attributes (helpfile gc_sprite.html) not yet set above.
-        self.color = Color(0, 0, 0, 0)
-        self.tone = Tone(0, 0, 0, 0)
-        self.blend_type = 0
-        self.mirror = False
-        self.wave_amp = 0
-        self.wave_length = 180
-        self.wave_speed = 360
-        self.wave_phase = 0.0
-        self.bush_depth = 0
-        self.bush_opacity = 128
+        self._color = Color(0, 0, 0, 0)
+        self._tone = Tone(0, 0, 0, 0)
+        self._blend_type = 0
+        self._mirror = False
+        self._wave_amp = 0
+        self._wave_length = 180
+        self._wave_speed = 360
+        self._wave_phase = 0.0
+        self._bush_depth = 0
+        self._bush_opacity = 128
         self._flash_color: Color | None = None
         self._flash_duration: int = 0
         self._flash_max_duration: int = 1
@@ -1270,13 +1270,13 @@ class Plane(Renderable):
 
     def __init__(self, viewport: Viewport | None = None) -> None:
         super().__init__(viewport)
-        self.bitmap = None
-        self.zoom_x = 1.0
-        self.zoom_y = 1.0
-        self.opacity = 255
-        self.blend_type = 0
-        self.color = Color(0, 0, 0, 0)
-        self.tone = Tone(0, 0, 0, 0)
+        self._bitmap = None
+        self._zoom_x = 1.0
+        self._zoom_y = 1.0
+        self._opacity = 255
+        self._blend_type = 0
+        self._color = Color(0, 0, 0, 0)
+        self._tone = Tone(0, 0, 0, 0)
 
     def set_bitmap(self, value: Any) -> None:
         object.__setattr__(self, "_bitmap", value)
@@ -1845,23 +1845,23 @@ class Window(Renderable):
         viewport: Viewport | None = None,
     ) -> None:
         super().__init__(viewport)
-        self.windowskin = None
-        self.contents = Bitmap(1, 1)
-        self.x = x
-        self.y = y
-        self.width = width
-        self.height = height
-        self.z = 100
+        self._windowskin = None
+        self._contents = Bitmap(1, 1)
+        self._x = x
+        self._y = y
+        self._width = width
+        self._height = height
+        self._z = 100
         self._index = -1
-        self.cursor_rect = Rect(0, 0, 0, 0)
-        self.active = True
-        self.openness = 255
-        self.padding = 12
-        self.padding_bottom = 12
-        self.opacity = 255
-        self.back_opacity = 200
-        self.contents_opacity = 255
-        self.tone = Tone(0, 0, 0, 0)
+        self._cursor_rect = Rect(0, 0, 0, 0)
+        self._active = True
+        self._openness = 255
+        self._padding = 12
+        self._padding_bottom = 12
+        self._opacity = 255
+        self._back_opacity = 200
+        self._contents_opacity = 255
+        self._tone = Tone(0, 0, 0, 0)
         from ..ruby.array import Array
         from ..ruby.hash import Hash
 
@@ -1869,8 +1869,8 @@ class Window(Renderable):
             self._handler = Hash()
         if "_list" not in self.__dict__:
             self._list = Array()
-        self.arrows_visible = True
-        self.pause = False
+        self._arrows_visible = True
+        self._pause = False
 
     def render(self, renderer: Any) -> None:
         """Render the window: windowskin background + contents bitmap."""

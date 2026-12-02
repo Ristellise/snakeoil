@@ -68,6 +68,34 @@ def route_freeze(ctx: _CallCtx) -> ast.expr | None:
     return ctx.recv_expr
 
 
+def route_frozen(ctx: _CallCtx) -> ast.expr | None:
+    # frozen?: safe on Python builtins (int, re.Pattern, etc.) and Ruby objects
+    if ctx.args:
+        return None
+    return ast.Call(
+        func=ast.Call(
+            func=ast.Name(id="getattr", ctx=ast.Load()),
+            args=[
+                ctx.recv_expr,
+                ast.Constant(value="frozen"),
+                ast.Lambda(
+                    args=ast.arguments(
+                        posonlyargs=[],
+                        args=[],
+                        kwonlyargs=[],
+                        kw_defaults=[],
+                        defaults=[],
+                    ),
+                    body=ast.Constant(value=False),
+                ),
+            ],
+            keywords=[],
+        ),
+        args=[],
+        keywords=[],
+    )
+
+
 def route_dup_clone(ctx: _CallCtx) -> ast.expr | None:
     # dup/clone: call actual method (shallow copy)
     if ctx.args:

@@ -12,6 +12,9 @@ import sys
 from typing import Any
 
 
+_OBJECT_INCLUDED_MODULES: list[type] = []
+
+
 def _remap_bang_is(obj: Any, name: str) -> Any:
     """Remap ``foo_is``/``foo_bang`` → ``foo`` attribute lookup.
 
@@ -119,6 +122,13 @@ def _reopen_class(new_cls: type, base_cls: type) -> type:
     ``super(new_cls, self)`` to fail because ``self`` is an instance of
     *base_cls*. We patch the cell to point to *base_cls*.
     """
+    # If `_self_ref(...)` created a live stub while executing this class body
+    # (e.g. `freeze_all_constants(self)` or `Object.__send__(:include, self)`),
+    # merge `new_cls` into that stub in-place so existing references stay live.
+    self_ref_stub = new_cls.__dict__.get("_self_ref_stub")
+    if isinstance(self_ref_stub, type) and self_ref_stub is not new_cls:
+        base_cls = self_ref_stub
+
     if (
         getattr(base_cls, "__name__", None) == new_cls.__name__
         and base_cls is not new_cls
@@ -135,7 +145,7 @@ def _reopen_class(new_cls: type, base_cls: type) -> type:
                 "__dict__", "__weakref__", "__module__", "__qualname__",
                 "__doc__", "__bases__", "__mro__", "__subclasshook__",
                 "__init_subclass__", "__class__", "__firstlineno__",
-                "__static_attributes__",
+                "__static_attributes__", "_self_ref_stub",
             ) or k.startswith("_base_"):
                 continue
             # Fix super() __class__ cell to point to base_cls
@@ -209,9 +219,9 @@ def _reopen_class(new_cls: type, base_cls: type) -> type:
         if isinstance(v, _DeferredSelfNew):
             setattr(result_cls, k, result_cls(*v.args, **v.kwargs))
 
-    # When Ruby reopens `module Kernel`, propagate new methods onto RubyObject
-    # AND expose them in the caller's global namespace so top-level scripts can
-    # call them bare (e.g. `rgss_version`, `common_version`, `old_common_script`).
+    # When Ruby reopens `module Kernel`, propagate new methods & constants onto
+    # RubyObject AND expose them in the caller's global namespace so top-level
+    # scripts can call them bare (e.g. `rgss_version`, `RGSS`, `common_version`).
     if result_cls is Kernel:
         global _KERNEL_MAIN
         if _KERNEL_MAIN is None:
@@ -220,14 +230,30 @@ def _reopen_class(new_cls: type, base_cls: type) -> type:
             caller_globals = sys._getframe(1).f_globals
         except Exception:
             caller_globals = None
+        # First pass: propagate methods so constant initializers can call them.
         for k, v in list(vars(new_cls).items()):
-            if k.startswith("__") or k.startswith("_base_"):
+            if k.startswith("__") or k.startswith("_base_") or k == "_self_ref_stub":
                 continue
-            if callable(v):
+            if callable(v) and not (k and k[0].isupper()):
                 if not hasattr(RubyObject, k):
                     setattr(RubyObject, k, v)
                 if caller_globals is not None:
                     caller_globals[k] = _KernelMethod(v)
+        # Second pass: propagate constants (evaluating `CONST = kernel_method`
+        # where class-body resolution bound the unbound function directly).
+        for k, v in list(vars(new_cls).items()):
+            if not k or k.startswith("_") or not k[0].isupper():
+                continue
+            if callable(v) and not isinstance(v, type):
+                try:
+                    v = v(_KERNEL_MAIN)
+                    type.__setattr__(result_cls, k, v)
+                except Exception:
+                    pass
+            if not hasattr(RubyObject, k):
+                type.__setattr__(RubyObject, k, v)
+            if caller_globals is not None:
+                caller_globals[k] = v
 
     return result_cls
 
@@ -623,14 +649,75 @@ class RubyClassMeta(type):
     def kind_of(cls, other: type) -> bool:
         return isinstance(cls, other)
 
-    def method_defined(cls, name: Any) -> bool:
+    def method_defined(cls, name: Any, inherit: bool = True) -> bool:
         from engine.transpiler.util import sanitize_name
 
-        return hasattr(cls, sanitize_name(str(name)))
+        sname = sanitize_name(str(name))
+        if not inherit:
+            return sname in cls.__dict__
+        return hasattr(cls, sname)
 
     public_method_defined = method_defined
     private_method_defined = method_defined
     protected_method_defined = method_defined
+
+    def constants(cls, inherit: bool = True) -> Any:
+        """Ruby ``Module#constants`` — Array of constant names (symbols/strings)."""
+        from .array import Array
+
+        seen: set[str] = set()
+        out: list[str] = []
+        classes = cls.__mro__ if inherit else (cls,)
+        for klass in classes:
+            if klass is object or klass is RubyObject:
+                continue
+            for k in klass.__dict__:
+                if k and k[0].isupper() and not k.startswith("_") and k not in seen:
+                    seen.add(k)
+                    out.append(k)
+        return Array(out)
+
+    def include(cls, *mods: type) -> type:
+        """Ruby ``Module#include`` — mix module methods and constants into ``cls``."""
+        import sys
+
+        caller_globals = None
+        try:
+            f = sys._getframe(1)
+            while f is not None and f.f_globals is globals():
+                f = f.f_back
+            if f is not None:
+                caller_globals = f.f_globals
+        except Exception:
+            caller_globals = None
+        for mod in reversed(mods):
+            if not isinstance(mod, type):
+                continue
+            if cls is RubyObject:
+                if mod not in _OBJECT_INCLUDED_MODULES:
+                    _OBJECT_INCLUDED_MODULES.append(mod)
+            for k, v in list(vars(mod).items()):
+                if k.startswith("__") or k.startswith("_base_") or k == "_self_ref_stub":
+                    continue
+                if not hasattr(cls, k):
+                    try:
+                        type.__setattr__(cls, k, v)
+                    except TypeError:
+                        pass
+                if (
+                    cls is RubyObject
+                    and caller_globals is not None
+                    and k
+                    and k[0].isupper()
+                ):
+                    caller_globals[k] = v
+        return cls
+
+    def freeze(cls) -> type:
+        return cls
+
+    def frozen(cls) -> bool:
+        return False
 
     def superclass(cls) -> type | None:
         """Ruby ``Class#superclass`` — direct Ruby superclass, or ``None`` at root."""
@@ -866,6 +953,23 @@ class RubyObject(metaclass=RubyClassMeta):
     def tainted(self) -> bool:
         """Ruby ``Object#tainted?`` — always false."""
         return False
+
+    @_dual_method
+    def public_methods(self, all: bool = True) -> Any:
+        """Ruby 1.9 ``Object#public_methods`` — returns Array of Symbol (plain str)."""
+        from .array import Array
+
+        classes = type(self).__mro__ if all else (type(self),)
+        seen: set[str] = set()
+        out: list[str] = []
+        for klass in classes:
+            if klass is object:
+                continue
+            for k, v in klass.__dict__.items():
+                if not k.startswith("_") and callable(v) and k not in seen:
+                    seen.add(k)
+                    out.append(k)
+        return Array(out)
 
     @_dual_method
     def equal(self, other: Any) -> bool:

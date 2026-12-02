@@ -259,19 +259,17 @@ class _IdentifierExpressions:
 
     def _resolve_self(self, node: Node) -> ast.expr:
         in_method = self._in_method
-        # At class/module body level (not inside a method), Ruby's `self` is the class.
-        # Use _base_ClassName (defined just before the class reopen) since the class
-        # itself isn't bound yet inside its own body.
+        # At class/module body level (not inside a method), Ruby's `self` is the
+        # class/module being defined. Python hasn't bound the class object yet
+        # while executing its body, so route through `_self_ref(class_name)`
+        # which resolves the reopened class or creates a live stub synced with
+        # the in-progress body (then merged in place by `_reopen_class`).
         if not in_method and self.current_class_name:
-            # For nested classes (parent on the stack), _base_ClassName may
-            # not be in scope. Use _self_ref helper which falls back gracefully.
-            if len(self._class_name_stack) > 1:
-                return ast.Call(
-                    func=ast.Name(id="_self_ref", ctx=ast.Load()),
-                    args=[ast.Constant(value=self.current_class_name)],
-                    keywords=[],
-                )
-            return ast.Name(id=f"_base_{self.current_class_name}", ctx=ast.Load())
+            return ast.Call(
+                func=ast.Name(id="_self_ref", ctx=ast.Load()),
+                args=[ast.Constant(value=self.current_class_name)],
+                keywords=[],
+            )
         return ast.Name(id="self", ctx=ast.Load())
 
     def _resolve_super(self, node: Node) -> ast.expr:

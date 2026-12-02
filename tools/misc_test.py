@@ -77,6 +77,7 @@ def exec_namespace() -> dict:
         "_break_block": ruby._break_block,
         "_rescue": ruby._rescue,
         "_aset": ruby._aset,
+        "_ruby_slice": ruby._ruby_slice,
         "_augassign_attr": ruby._augassign_attr,
         "_register_scoped": ruby._register_scoped,
         "_self_ref": ruby._self_ref,

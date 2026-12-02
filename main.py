@@ -89,6 +89,7 @@ def load_scripts(
         "_next_block": ruby._next_block,
         "_break_block": ruby._break_block,
         "_aset": ruby._aset,
+        "_ruby_slice": ruby._ruby_slice,
         "_ruby_truthy": ruby._ruby_truthy,
         "_cmp": ruby._cmp,
         "_ruby_div": ruby._ruby_div,
