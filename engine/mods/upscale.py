@@ -411,9 +411,15 @@ def _get_hidpi_skin_parts(skin: Any, renderer: Any) -> tuple[Any, Any, Any] | No
         sdl2.SDL_RenderCopy(sdlr, base_tex.tx, sdl2.SDL_Rect(63, 64, 1, 1), sdl2.SDL_Rect(0, 65, 1, 1))
         sdl2.SDL_RenderCopy(sdlr, base_tex.tx, sdl2.SDL_Rect(0, 64, 1, 1), sdl2.SDL_Rect(65, 65, 1, 1))
 
-        # 3. 9-slice Frame (64, 0, 64, 64)
+        # 3. 9-slice Frame (64, 0, 64, 64) — clear inner (16, 16, 32, 32)
+        # where the 4 scroll arrows live so linear filtering on the stretched
+        # top/bottom/left/right border edges never bleeds arrow pixels into the box.
         sdl2.SDL_SetRenderTarget(sdlr, frm_t)
         sdl2.SDL_RenderCopy(sdlr, base_tex.tx, sdl2.SDL_Rect(64, 0, 64, 64), None)
+        sdl2.SDL_SetRenderDrawBlendMode(sdlr, sdl2.SDL_BLENDMODE_NONE)
+        sdl2.SDL_SetRenderDrawColor(sdlr, 0, 0, 0, 0)
+        sdl2.SDL_RenderFillRect(sdlr, sdl2.SDL_Rect(16, 16, 32, 32))
+        sdl2.SDL_SetRenderDrawBlendMode(sdlr, sdl2.SDL_BLENDMODE_BLEND)
     finally:
         sdl2.SDL_SetTextureBlendMode(base_tex.tx, sdl2.SDL_BLENDMODE_BLEND)
         sdl2.SDL_SetRenderTarget(sdlr, prev_target)
