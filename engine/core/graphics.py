@@ -100,8 +100,8 @@ class _GraphicsMeta(RubyClassMeta):
 class Graphics(metaclass=_GraphicsMeta):
     """RGSS Graphics module — static methods, no instances."""
 
-    _width: int = 640
-    _height: int = 480
+    _width: int = 544
+    _height: int = 416
     _last_time: float = 0.0
     _pending_screenshots: list[str] = []
     _exit_after_present: bool = False
@@ -132,7 +132,7 @@ class Graphics(metaclass=_GraphicsMeta):
 
     @staticmethod
     def init(
-        width: int = 640, height: int = 480, title: str = "SnakeOil Engine"
+        width: int = 544, height: int = 416, title: str = "SnakeOil Engine"
     ) -> None:
         """Create the SDL2 window and renderer. Called on engine import."""
         Graphics._width = width
