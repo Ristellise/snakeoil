@@ -280,6 +280,8 @@ class _DefinitionStatements:
                 )
             else:
                 bases.append(ast.Name(id=sc_name, ctx=ast.Load()))
+            if sc_name and sc_name != name:
+                self._class_includes.setdefault(name, set()).add(sc_name)
 
         # Class Reopening / Base Handling
         # Default base is RubyObject (returns nil for unset @var). When

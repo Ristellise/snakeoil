@@ -819,19 +819,24 @@ class Renderable(RubyObject, metaclass=RubyClassMeta):
             setattr(cls, name, value)
             return
         if not name.startswith("__"):
+            from engine.ruby.metaprogramming import _accepts_setter_arg
+
             cls = type(self)
             for klass in cls.__mro__:
                 setter = "set_" + name
-                if setter in klass.__dict__ and not getattr(
-                    klass.__dict__[setter], "_is_attr_setter", False
+                raw_setter = klass.__dict__.get(setter)
+                if (
+                    raw_setter is not None
+                    and not getattr(raw_setter, "_is_attr_setter", False)
+                    and _accepts_setter_arg(raw_setter)
                 ):
-                    getattr(self, setter)(value)
+                    raw_setter.__get__(self, cls)(value)
                     return
                 if name in klass.__dict__ and isinstance(klass.__dict__[name], property):
                     object.__setattr__(self, name, value)
                     return
-                if setter in klass.__dict__:
-                    getattr(self, setter)(value)
+                if raw_setter is not None and _accepts_setter_arg(raw_setter):
+                    raw_setter.__get__(self, cls)(value)
                     return
         if name.startswith("_"):
             object.__setattr__(self, name, value)

@@ -15,6 +15,22 @@ from typing import Any
 _OBJECT_INCLUDED_MODULES: list[type] = []
 
 
+def _accepts_setter_arg(raw: Any) -> bool:
+    """True iff class-dict entry *raw* can be called as a 1-arg setter ``(self, value)``.
+
+    Distinguishes Ruby ``def x=(v)`` (transpiled as ``def set_x(self, v)``) from
+    unrelated 0-arg or multi-arg Ruby methods literally named ``def set_x``.
+    """
+    fn = getattr(raw, "__func__", raw)
+    code = getattr(fn, "__code__", None)
+    if code is None:
+        return callable(raw)
+    argc = code.co_argcount
+    has_varargs = bool(code.co_flags & 0x04)
+    min_args = argc - len(getattr(fn, "__defaults__", None) or ())
+    return min_args <= 2 and (has_varargs or argc >= 2)
+
+
 def _remap_bang_is(obj: Any, name: str) -> Any:
     """Remap ``foo_is``/``foo_bang`` → ``foo`` attribute lookup.
 
@@ -751,8 +767,9 @@ class RubyClassMeta(type):
         ):
             setter = "set_" + name
             for klass in cls.__mro__:
-                if setter in klass.__dict__:
-                    method = getattr(cls, setter)
+                raw_setter = klass.__dict__.get(setter)
+                if raw_setter is not None and _accepts_setter_arg(raw_setter):
+                    method = raw_setter.__get__(None, cls) if hasattr(raw_setter, "__get__") else raw_setter
                     if callable(method):
                         method(value)
                         return
@@ -804,18 +821,21 @@ class RubyObject(metaclass=RubyClassMeta):
             cls = type(self)
             for klass in cls.__mro__:
                 setter = "set_" + name
-                if setter in klass.__dict__ and not getattr(
-                    klass.__dict__[setter], "_is_attr_setter", False
+                raw_setter = klass.__dict__.get(setter)
+                if (
+                    raw_setter is not None
+                    and not getattr(raw_setter, "_is_attr_setter", False)
+                    and _accepts_setter_arg(raw_setter)
                 ):
-                    method = getattr(self, setter)
+                    method = raw_setter.__get__(self, cls) if hasattr(raw_setter, "__get__") else raw_setter
                     if callable(method):
                         method(value)
                         return
                 if name in klass.__dict__ and isinstance(klass.__dict__[name], property):
                     object.__setattr__(self, name, value)
                     return
-                if setter in klass.__dict__:
-                    method = getattr(self, setter)
+                if raw_setter is not None and _accepts_setter_arg(raw_setter):
+                    method = raw_setter.__get__(self, cls) if hasattr(raw_setter, "__get__") else raw_setter
                     if callable(method):
                         method(value)
                         return

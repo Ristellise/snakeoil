@@ -314,15 +314,22 @@ class SnakeOilTranspilerBase:
         _scan(body_node)
         return this_body
 
-    def _is_class_constant(self, class_name: str, name: str) -> bool:
-        """Check if *name* is a constant of *class_name* or any included module.
+    def _is_class_constant(
+        self, class_name: str, name: str, _visited: set[str] | None = None
+    ) -> bool:
+        """Check if *name* is a constant of *class_name*, an included module, or superclass.
 
-        Recursively checks included modules so transitive includes work.
+        Recursively walks included modules and superclasses with cycle detection.
         """
+        if _visited is None:
+            _visited = set()
+        if class_name in _visited:
+            return False
+        _visited.add(class_name)
         if name in self._class_constants.get(class_name, set()):
             return True
-        for mod in self._class_includes.get(class_name, set()):
-            if self._is_class_constant(mod, name):
+        for parent in self._class_includes.get(class_name, set()):
+            if self._is_class_constant(parent, name, _visited):
                 return True
         return False
 

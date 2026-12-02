@@ -196,8 +196,22 @@ class _BlockStatements:
                 if len(exprs) == 1 and exprs[0].type == "operator_assignment":
                     # return x op= y  ->  x op= y; return x
                     opassign = exprs[0]
-                    pre_stmts.append(self.visit_operator_assignment(opassign))
+                    res = self.visit_operator_assignment(opassign)
+                    if isinstance(res, list):
+                        pre_stmts.extend(res)
+                    elif res is not None:
+                        pre_stmts.append(res)
                     left = opassign.child_by_field_name("left")
+                    value = self.resolve_expression(left, is_lhs=False)
+                elif len(exprs) == 1 and exprs[0].type == "assignment":
+                    # return x = y  ->  x = y; return x
+                    assign = exprs[0]
+                    res = self.visit_assignment(assign)
+                    if isinstance(res, list):
+                        pre_stmts.extend(res)
+                    elif res is not None:
+                        pre_stmts.append(res)
+                    left = assign.child_by_field_name("left")
                     value = self.resolve_expression(left, is_lhs=False)
                 else:
                     resolved = [self.resolve_expression(c) for c in exprs]
