@@ -40,12 +40,20 @@ class Viewport:
     """
 
     def __init__(
-        self, x: Rect | int = 0, y: int = 0, width: int = 640, height: int = 480
+        self,
+        x: Rect | int = 0,
+        y: int = 0,
+        width: int | None = None,
+        height: int | None = None,
     ) -> None:
         if isinstance(x, Rect):
             self.rect = x
         else:
-            self.rect = Rect(x, y, width, height)
+            from .graphics import Graphics
+
+            w = Graphics._width if width is None else width
+            h = Graphics._height if height is None else height
+            self.rect = Rect(x, y, w, h)
         self.z = 0
         self.ox = 0
         self.oy = 0

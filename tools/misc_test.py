@@ -1380,6 +1380,36 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         self.assertEqual(len(ns9["pad"]), 8)
         self.assertEqual(str(ns9["pad"]), "\x00" * 8)
 
+        # 19. String#scan with block, Array#find_index, _CallableBool ^,
+        #     and non-inherited Ruby class-instance variables
+        out10 = transpile(
+            "found = []\n"
+            "'<a1><b2>'.scan(/<(\\w+)>/) { |m| found << m[0] }\n"
+            "idx = [[10, 'x'], [20, 'y']].find_index { |p| p[0] == 20 }\n"
+            "class CivParent\n"
+            "  unless @flag\n"
+            "    @flag = true\n"
+            "  end\n"
+            "end\n"
+            "class CivChild < CivParent\n"
+            "  unless @flag\n"
+            "    CHILD_RAN = true\n"
+            "    @flag = true\n"
+            "  end\n"
+            "end\n"
+            "child_ok = CivChild::CHILD_RAN\n"
+        )
+        ns10 = exec_namespace()
+        exec(out10, ns10)
+        self.assertEqual([str(x) for x in ns10["found"]], ["a1", "b2"])
+        self.assertEqual(ns10["idx"], 1)
+        self.assertTrue(ns10["child_ok"])
+        from engine.rgss.functions import _CallableBool
+
+        self.assertTrue(_CallableBool(True) ^ False)
+        self.assertFalse(_CallableBool(True) ^ True)
+        self.assertTrue(False ^ _CallableBool(True))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

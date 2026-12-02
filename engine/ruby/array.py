@@ -269,18 +269,21 @@ class Array(list):
         return item in self
 
     def index(self, val: Any = None, block: Any = None) -> int | None:
-        """Ruby ``index`` — position of first matching element, or nil.
+        """Ruby ``index`` / ``find_index`` — position of first matching element, or nil.
 
         With a value: returns the position of the first element ``==`` val.
         If *val* is a compiled regex, tests each element with ``regex === elem``
         (Ruby's ``===`` on Regexp does a match search).
-        With a block: returns the position of the first element where the
-        block returns truthy.
+        With a block (passed as *block* or sole callable arg): returns the
+        position of the first element where the block returns truthy.
         Returns ``None`` if no match is found.
         """
         import re as _re
         from .functions import RubyRegexp
+        from .metaprogramming import _is_block
 
+        if block is None and _is_block(val):
+            block, val = val, None
         if block is not None and val is None:
             for i, elem in enumerate(self):
                 if _ruby_truthy(block(elem)):
@@ -295,6 +298,8 @@ class Array(list):
             return list.index(self, val)
         except ValueError:
             return None
+
+    find_index = index
 
     def empty(self) -> bool:
         """Ruby ``empty?`` — True if the array has no elements."""

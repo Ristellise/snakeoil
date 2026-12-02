@@ -244,6 +244,24 @@ class _CallableBool:
     def __ne__(self, other: Any) -> bool:
         return self._value != other
 
+    def __xor__(self, other: Any) -> bool:
+        return self._value ^ bool(other)
+
+    def __rxor__(self, other: Any) -> bool:
+        return bool(other) ^ self._value
+
+    def __and__(self, other: Any) -> bool:
+        return self._value and bool(other)
+
+    def __rand__(self, other: Any) -> bool:
+        return bool(other) and self._value
+
+    def __or__(self, other: Any) -> bool:
+        return self._value or bool(other)
+
+    def __ror__(self, other: Any) -> bool:
+        return bool(other) or self._value
+
     def zero(self) -> bool:
         return not self._value
 

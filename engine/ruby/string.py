@@ -605,21 +605,44 @@ class RubyString(UserString):
         new, _ = self._sub_impl(pattern, replacement, 1)
         return RubyString(new)
 
-    def scan(self, pattern: Any) -> "Array":
-        """Ruby ``scan`` — collect all matches of *pattern*.
+    def scan(self, pattern: Any, block: Any = None) -> "Array | RubyString":
+        """Ruby ``scan(pattern)`` / ``scan(pattern) { |m| ... }``.
 
-        Without capture groups: Array of matched strings.
-        With capture groups: Array of Arrays (one per match, one element per group).
+        Without a block: returns an Array of matches (strings, or Arrays of
+        capture groups if *pattern* has groups).
+        With a block: yields each match (or group list) to *block*, populates
+        ``$1..$9``, and returns ``self``.
         """
+        from engine.core.block_iter import BreakFromBlock, NextFromBlock
+        from engine.ruby.array import _invoke_block
+
         rx = self._to_regex(pattern)
         if rx is None:
-            return Array([])
+            return self if block is not None else Array([])
+        if block is not None:
+            try:
+                for m in rx.finditer(self.data):
+                    self._clear_match_globals()
+                    self._set_match_globals(m)
+                    try:
+                        if m.groups():
+                            _invoke_block(
+                                block,
+                                Array([RubyString(grp) if grp is not None else None for grp in m.groups()]),
+                            )
+                        else:
+                            _invoke_block(block, RubyString(m.group(0)))
+                    except NextFromBlock:
+                        continue
+            except BreakFromBlock:
+                pass
+            return self
         result = Array([])
         for m in rx.finditer(self.data):
             if m.groups():
                 result.append(
                     Array(
-                        [RubyString(g) if g is not None else None for g in m.groups()]
+                        [RubyString(grp) if grp is not None else None for grp in m.groups()]
                     )
                 )
             else:

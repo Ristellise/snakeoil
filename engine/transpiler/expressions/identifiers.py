@@ -48,14 +48,34 @@ class _IdentifierExpressions:
         if not is_lhs:
             default_expr: ast.expr = ast.Constant(value=None)
             if self.current_class_name:
-                default_expr = ast.Call(
-                    func=ast.Name(id="getattr", ctx=ast.Load()),
-                    args=[
-                        ast.Name(id=f"_base_{self.current_class_name}", ctx=ast.Load()),
-                        ast.Constant(value=name),
-                        ast.Constant(value=None),
-                    ],
-                    keywords=[],
+                # Ruby class-instance variables (@ivar on a class) are NOT
+                # inherited by subclasses: only read _base_Cls.__dict__ when
+                # reopening the same class (_base_Cls.__name__ == Cls).
+                base_id = f"_base_{self.current_class_name}"
+                default_expr = ast.IfExp(
+                    test=ast.Compare(
+                        left=ast.Attribute(
+                            value=ast.Name(id=base_id, ctx=ast.Load()),
+                            attr="__name__",
+                            ctx=ast.Load(),
+                        ),
+                        ops=[ast.Eq()],
+                        comparators=[ast.Constant(value=self.current_class_name)],
+                    ),
+                    body=ast.Call(
+                        func=ast.Attribute(
+                            value=ast.Attribute(
+                                value=ast.Name(id=base_id, ctx=ast.Load()),
+                                attr="__dict__",
+                                ctx=ast.Load(),
+                            ),
+                            attr="get",
+                            ctx=ast.Load(),
+                        ),
+                        args=[ast.Constant(value=name), ast.Constant(value=None)],
+                        keywords=[],
+                    ),
+                    orelse=ast.Constant(value=None),
                 )
             return ast.Call(
                 func=ast.Attribute(
