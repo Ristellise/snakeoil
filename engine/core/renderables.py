@@ -1524,11 +1524,10 @@ class Tilemap(Renderable):
                 if 0 <= s_idx < 9 and sheet_tex[s_idx] is not None:
                     tx_ptr = sheet_tex[s_idx]
                     q = tbl[pat % len(tbl)]
-                    for qi, (ox_q, oy_q) in enumerate(((0, 0), (16, 0), (0, 16), (16, 16))):
-                        src_r = sdl2.SDL_Rect(bx + q[qi][0] * 16, by + q[qi][1] * 16, 16, 16)
-                        dst_r = sdl2.SDL_Rect(dx + ox_q, dy + oy_q, 16, 16)
-                        sdl2.SDL_RenderCopy(sdlr, tx_ptr, src_r, dst_r)
-                    # RGSS3 table-counter (0x0080) 8px bottom drop skirt on A2
+                    # RGSS3 table-counter (0x0080) bottom edge: shift bottom quarters
+                    # down 8px into the tile below and bridge the 8px gap with row 4
+                    # tabletop surface (no duplicated skirt/legs).
+                    is_table_edge = False
                     if (
                         s_idx == 1
                         and tid < flags_len
@@ -1540,13 +1539,22 @@ class Tilemap(Renderable):
                             btid = md[tx_map, ty_map + 1, z_layer]
                             if btid > 0 and btid < flags_len and (flags_data[btid] & 0x0080) != 0:
                                 below_same = True
-                        if not below_same:
-                            s_l = sdl2.SDL_Rect(bx + q[2][0] * 16, by + 5 * 16 + 8, 16, 8)
-                            d_l = sdl2.SDL_Rect(dx, dy + 32, 16, 8)
-                            sdl2.SDL_RenderCopy(sdlr, tx_ptr, s_l, d_l)
-                            s_r = sdl2.SDL_Rect(bx + q[3][0] * 16, by + 5 * 16 + 8, 16, 8)
-                            d_r = sdl2.SDL_Rect(dx + 16, dy + 32, 16, 8)
-                            sdl2.SDL_RenderCopy(sdlr, tx_ptr, s_r, d_r)
+                        is_table_edge = not below_same
+
+                    for qi, (ox_q, oy_q) in enumerate(((0, 0), (16, 0), (0, 16), (16, 16))):
+                        if is_table_edge and qi >= 2:
+                            # 8px bridge from row 4 (same column preserves left/right borders)
+                            src_mid = sdl2.SDL_Rect(bx + q[qi][0] * 16, by + 4 * 16 + 8, 16, 8)
+                            dst_mid = sdl2.SDL_Rect(dx + ox_q, dy + 16, 16, 8)
+                            sdl2.SDL_RenderCopy(sdlr, tx_ptr, src_mid, dst_mid)
+                            # Single copy of row 5 skirt/legs shifted down 8px (dy+24..dy+40)
+                            src_bot = sdl2.SDL_Rect(bx + q[qi][0] * 16, by + 5 * 16, 16, 16)
+                            dst_bot = sdl2.SDL_Rect(dx + ox_q, dy + 24, 16, 16)
+                            sdl2.SDL_RenderCopy(sdlr, tx_ptr, src_bot, dst_bot)
+                        else:
+                            src_r = sdl2.SDL_Rect(bx + q[qi][0] * 16, by + q[qi][1] * 16, 16, 16)
+                            dst_r = sdl2.SDL_Rect(dx + ox_q, dy + oy_q, 16, 16)
+                            sdl2.SDL_RenderCopy(sdlr, tx_ptr, src_r, dst_r)
 
         ct = self._CHUNK_TILES
         num_frames = 3 if has_anim else 1
