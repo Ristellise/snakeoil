@@ -62,7 +62,7 @@ FalseClass = None  # set below, after RubyObject is imported
 Symbol = str  # symbols are strings in our implementation
 Proc = object  # placeholder — blocks are plain Python callables
 Range = range
-from .functions import RE_MATCH, RubyRegexp, TOPLEVEL_BINDING, sprintf, loop, each, _rescue, _aset, _ruby_slice, _augassign_attr, _register_scoped, _self_ref, rand, srand, _ruby_truthy, _cmp, _ruby_div, _to_i, _to_f, _to_s, _next, _ceil, _floor, _round, _truncate, _even, _odd, _pred, _chr, _gcd, _digits, _divmod, _pow, _finite, _nan, _step, _to_a, _const_get, _defined, _re_compile, ruby_eval, raise_, p, puts, proc, caller, _next_block, _break_block
+from .functions import RE_MATCH, RubyRegexp, TOPLEVEL_BINDING, sprintf, loop, each, _rescue, _aget, _aset, _ruby_slice, _augassign_attr, _register_scoped, _self_ref, rand, srand, _ruby_truthy, _cmp, _ruby_div, _to_i, _to_f, _to_s, _next, _ceil, _floor, _round, _truncate, _even, _odd, _pred, _chr, _gcd, _digits, _divmod, _pow, _finite, _nan, _step, _to_a, _const_get, _defined, _re_compile, ruby_eval, raise_, p, puts, proc, caller, _next_block, _break_block
 Regexp = RubyRegexp
 from .macros import (
     attr_reader,
@@ -155,6 +155,7 @@ __all__ = [
     "loop",
     "each",
     "_rescue",
+    "_aget",
     "_aset",
     "_ruby_slice",
     "_ruby_truthy",

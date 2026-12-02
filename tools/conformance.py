@@ -173,6 +173,7 @@ def build_namespace() -> dict:
         "srand": ruby.srand,
         "_re_compile": ruby._re_compile,
         "_rescue": ruby._rescue,
+        "_aget": ruby._aget,
         "_aset": ruby._aset,
         "_ruby_slice": ruby._ruby_slice,
         "_ruby_truthy": ruby._ruby_truthy,

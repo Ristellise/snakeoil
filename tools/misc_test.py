@@ -76,6 +76,7 @@ def exec_namespace() -> dict:
         "_next_block": ruby._next_block,
         "_break_block": ruby._break_block,
         "_rescue": ruby._rescue,
+        "_aget": ruby._aget,
         "_aset": ruby._aset,
         "_ruby_slice": ruby._ruby_slice,
         "_augassign_attr": ruby._augassign_attr,
@@ -781,6 +782,28 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         self.assertEqual(ns["cnt"], 1)
         self.assertEqual(str(ns["sq"]), "\\T[%4$3d'%3$02d]")
         self.assertEqual(str(ns["pos_fmt"]), "  1'05")
+
+    def test_integer_bit_subscript_and_range_slice(self) -> None:
+        out = transpile(
+            "b0 = 0[0]\n"
+            "b1 = 0[1]\n"
+            "f0 = 5[0]\n"
+            "f1 = 5[1]\n"
+            "f2 = 5[2]\n"
+            "fn = 5[-1]\n"
+            's_tail = "Actor12"["actor".length..-1].to_i\n'
+            's_mid = "abcdef"[1..3]\n'
+            's_ex = "abcdef"[1...3]\n'
+            "a_tail = [10, 20, 30, 40][1..-1]\n"
+        )
+        ns = exec_namespace()
+        exec(out, ns)
+        self.assertEqual((ns["b0"], ns["b1"]), (0, 0))
+        self.assertEqual((ns["f0"], ns["f1"], ns["f2"], ns["fn"]), (1, 0, 1, 0))
+        self.assertEqual(ns["s_tail"], 12)
+        self.assertEqual(str(ns["s_mid"]), "bcd")
+        self.assertEqual(str(ns["s_ex"]), "bc")
+        self.assertEqual(list(ns["a_tail"]), [20, 30, 40])
 
     def test_table_out_of_bounds_returns_nil(self) -> None:
         from engine.builtin import Table

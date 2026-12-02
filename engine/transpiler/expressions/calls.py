@@ -190,10 +190,16 @@ class _CallExpressions:
                     slice_node = idx_exprs[0]
                 else:
                     slice_node = ast.Tuple(elts=idx_exprs, ctx=ast.Load())
-            return ast.Subscript(
-                value=target,
-                slice=slice_node,
-                ctx=ast.Store() if is_lhs else ast.Load(),
+            if is_lhs:
+                return ast.Subscript(
+                    value=target,
+                    slice=slice_node,
+                    ctx=ast.Store(),
+                )
+            return ast.Call(
+                func=ast.Name(id="_aget", ctx=ast.Load()),
+                args=[target, slice_node],
+                keywords=[],
             )
         return target
 
@@ -264,14 +270,15 @@ class _CallExpressions:
                         else:
                             indices.append(self.resolve_expression(child))
             if indices:
-                if len(indices) == 1:
-                    return ast.Subscript(
-                        value=recv_expr, slice=indices[0], ctx=ast.Load()
-                    )
-                return ast.Subscript(
-                    value=recv_expr,
-                    slice=ast.Tuple(elts=indices, ctx=ast.Load()),
-                    ctx=ast.Load(),
+                idx_arg = (
+                    indices[0]
+                    if len(indices) == 1
+                    else ast.Tuple(elts=indices, ctx=ast.Load())
+                )
+                return ast.Call(
+                    func=ast.Name(id="_aget", ctx=ast.Load()),
+                    args=[recv_expr, idx_arg],
+                    keywords=[],
                 )
             return recv_expr
 
@@ -279,14 +286,15 @@ class _CallExpressions:
         if method_node is None:
             recv_expr = self.resolve_expression(receiver) if receiver else None
             if recv_expr is not None and args:
-                if len(args) == 1:
-                    return ast.Subscript(
-                        value=recv_expr, slice=args[0], ctx=ast.Load()
-                    )
-                return ast.Subscript(
-                    value=recv_expr,
-                    slice=ast.Tuple(elts=args, ctx=ast.Load()),
-                    ctx=ast.Load(),
+                idx_arg = (
+                    args[0]
+                    if len(args) == 1
+                    else ast.Tuple(elts=args, ctx=ast.Load())
+                )
+                return ast.Call(
+                    func=ast.Name(id="_aget", ctx=ast.Load()),
+                    args=[recv_expr, idx_arg],
+                    keywords=[],
                 )
             return recv_expr or ast.Constant(value=None)
 

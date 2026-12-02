@@ -88,6 +88,7 @@ def load_scripts(
         "_rescue": ruby._rescue,
         "_next_block": ruby._next_block,
         "_break_block": ruby._break_block,
+        "_aget": ruby._aget,
         "_aset": ruby._aset,
         "_ruby_slice": ruby._ruby_slice,
         "_ruby_truthy": ruby._ruby_truthy,

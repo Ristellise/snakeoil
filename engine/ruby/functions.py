@@ -248,6 +248,14 @@ def _ruby_slice(start: Any, end: Any, inclusive: bool = True) -> slice:
     return slice(start, end + 1)
 
 
+def _aget(obj: Any, idx: Any) -> Any:
+    """Ruby subscript read ``obj[idx]`` — supports ``Integer#[nth]`` bit access."""
+    if type(obj) is int:
+        n = int(idx)
+        return 0 if n < 0 else (obj >> n) & 1
+    return obj[idx]
+
+
 def _aset(obj: list | dict, idx: Any, value: Any) -> Any:
     """Ruby-style subscript assignment: auto-extends lists, passes through dicts.
 
