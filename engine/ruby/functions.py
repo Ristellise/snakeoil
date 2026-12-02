@@ -463,49 +463,54 @@ def _ruby_div(a: Any, b: Any) -> Any:
 def _to_i(recv: Any) -> int:
     """Ruby ``to_i`` with correct per-type semantics.
 
-    The transpiler routes every ``recv.to_i`` here. ``RubyString#to_i`` parses
-    the leading integer and ignores trailing junk (``"42abc".to_i == 42``),
-    which Python's ``int()`` does NOT do (it raises). Plain numerics
-    (``Integer = int``, ``Float = float``) have no ``to_i`` method, so we fall
-    back to ``int()`` — correct for ``Integer#to_i`` (returns self) and
-    ``Float#to_i`` (truncates toward zero).
+    Handles ``nil.to_i == 0`` (``NilClass#to_i``), ``RubyString#to_i`` / plain
+    ``str`` leading-int parsing (``"42abc".to_i == 42``, ``"".to_i == 0``), and
+    numeric truncation toward zero.
     """
+    if recv is None:
+        return 0
     m = getattr(recv, "to_i", None)
     if callable(m):
         return m()
+    if isinstance(recv, str):
+        from .string import RubyString
+
+        return RubyString(recv).to_i()
     return int(recv)
 
 
 def _to_f(recv: Any) -> float:
     """Ruby ``to_f`` with correct per-type semantics.
 
-    ``RubyString#to_f`` parses the leading float and ignores trailing junk
-    (``"3.14abc".to_f == 3.14``); Python's ``float()`` raises instead. Plain
-    numerics fall back to ``float()`` — correct for ``Integer#to_f`` and
-    ``Float#to_f`` (returns self).
+    Handles ``nil.to_f == 0.0`` (``NilClass#to_f``), ``RubyString#to_f`` / plain
+    ``str`` leading-float parsing (``"3.14abc".to_f == 3.14``, ``"".to_f == 0.0``),
+    and plain numeric conversion.
     """
+    if recv is None:
+        return 0.0
     m = getattr(recv, "to_f", None)
     if callable(m):
         return m()
+    if isinstance(recv, str):
+        from .string import RubyString
+
+        return RubyString(recv).to_f()
     return float(recv)
 
 
 def _to_s(recv: Any) -> Any:
     """Ruby ``to_s`` preserving receiver type through chains.
 
-    ``RubyString#to_s`` returns ``self``, so ``s.to_s.gsub(...)`` keeps the
-    ``RubyString`` type; ``str(s)`` would return a plain ``str`` and lose every
-    Ruby method. Objects with their own ``to_s`` (e.g. ``RubyObject``) dispatch
-    to it. Plain numerics/symbols fall back to ``str()``.
+    Handles ``nil.to_s == ""`` (``NilClass#to_s``), ``RubyString#to_s``,
+    ``RubyObject#to_s``, and wraps plain numerics/symbols in ``RubyString``.
     """
+    if recv is None:
+        from .string import RubyString
+
+        return RubyString("")
     m = getattr(recv, "to_s", None)
     if callable(m):
         return m()
-    # Wrap in RubyString so Ruby string methods (split, gsub, scan, ...)
-    # chain correctly. Plain str() would lose every Ruby method — e.g.
-    # ``value.abs.to_s.split(//)`` crashed because str.split rejects a
-    # re.Pattern, while RubyString.split handles it. Lazy import avoids a
-    # circular import (string → array → functions).
     from .string import RubyString
 
     return RubyString(str(recv))

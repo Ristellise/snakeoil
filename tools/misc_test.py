@@ -1336,6 +1336,13 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         self.assertEqual(list(ns8["h_true"]), [1, 2, 1, 2])
         self.assertEqual(str(ns8["h_join"]), "1-2-3")
 
+        # 17. NilClass#to_i / to_f / to_s (nil.to_i == 0, nil.to_f == 0.0, nil.to_s == "")
+        self.assertEqual(ruby._to_i(None), 0)
+        self.assertEqual(ruby._to_f(None), 0.0)
+        self.assertEqual(str(ruby._to_s(None)), "")
+        self.assertEqual(ruby._to_i("42abc"), 42)
+        self.assertEqual(ruby._to_f("3.5x"), 3.5)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
