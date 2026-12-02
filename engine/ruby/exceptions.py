@@ -39,9 +39,12 @@ the names exist so ``raise``/``rescue`` resolve.
 """
 
 import builtins as _builtins
+from typing import Any
+
+from .metaprogramming import RubyClassMeta
 
 
-class StandardError(Exception):
+class StandardError(Exception, metaclass=RubyClassMeta):
     """Ruby ``StandardError`` — common base for most runtime errors.
 
     ``rescue`` with no class catches ``StandardError`` and subclasses in Ruby.
@@ -49,12 +52,38 @@ class StandardError(Exception):
     superset — close enough.)
     """
 
+    def message(self) -> Any:
+        from .string import RubyString
+
+        return RubyString(str(self))
+
+    def backtrace(self) -> Any:
+        import traceback
+
+        from .array import Array
+        from .string import RubyString
+
+        if self.__traceback__ is None:
+            return Array()
+        return Array(RubyString(line.rstrip("\n")) for line in traceback.format_tb(self.__traceback__))
+
 
 class RGSSError(StandardError):
     """RGSS internal error (e.g. accessing a disposed Bitmap/Sprite).
 
     Per ``.tmp/rgss/gc_rgsserror.html``: superclass is ``StandardError``.
     """
+
+
+class RGSSReset(Exception, metaclass=RubyClassMeta):
+    """RGSS F12 reset signal.
+
+    Per ``.tmp/rgss/gc_rgssreset.html``: superclass is ``Exception`` (NOT
+    ``StandardError``) so bare ``rescue`` does not swallow game resets.
+    """
+
+    message = StandardError.message
+    backtrace = StandardError.backtrace
 
 
 # --- Ruby-specific exceptions (no Python equivalent) ---

@@ -56,6 +56,12 @@ def exec_namespace() -> dict:
         "Range": ruby.Range,
         "Regexp": ruby.Regexp,
         "Struct": ruby.Struct,
+        "Time": ruby.Time,
+        "Zlib": ruby.Zlib,
+        "StandardError": ruby.StandardError,
+        "RGSSError": ruby.RGSSError,
+        "RGSSReset": ruby.RGSSReset,
+        "raise_": ruby.raise_,
         "g": ruby.g,
         "rand": ruby.rand,
         "srand": ruby.srand,
@@ -1250,6 +1256,35 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         finally:
             sp.dispose()
             vp.dispose()
+
+        # 14. Static-audit batch: Hash#each_pair, Zlib.crc32, Class#superclass,
+        #     Time#usec, Exception#backtrace/message, Object#untaint, RGSSReset
+        out7 = transpile(
+            "pairs = []\n"
+            "{ a: 1, b: 2 }.each_pair { |k, v| pairs << [k, v] }\n"
+            "crc = Zlib.crc32('hello')\n"
+            "class SupA; end\n"
+            "class SupB < SupA; end\n"
+            "sup_chain = [SupB.superclass == SupA, SupA.superclass == Object]\n"
+            "u = Time.at(1234.5).usec\n"
+            "ut = [SupB.untaint == SupB, 'abc'.untaint == 'abc', [1].untaint == [1], {x: 1}.untaint == {x: 1}]\n"
+            "bt_ok = false\n"
+            "begin\n"
+            "  raise RGSSError.new('boom')\n"
+            "rescue RGSSError => e\n"
+            "  bt_ok = (e.message == 'boom' && e.backtrace.is_a?(Array) && !e.backtrace.empty?)\n"
+            "end\n"
+            "reset_ok = RGSSReset < Exception && !(RGSSReset < StandardError)\n"
+        )
+        ns7 = exec_namespace()
+        exec(out7, ns7)
+        self.assertEqual(len(ns7["pairs"]), 2)
+        self.assertEqual(ns7["crc"], 0x3610A686)
+        self.assertEqual(list(ns7["sup_chain"]), [True, True])
+        self.assertEqual(ns7["u"], 500000)
+        self.assertEqual(list(ns7["ut"]), [True, True, True, True])
+        self.assertTrue(ns7["bt_ok"])
+        self.assertTrue(ns7["reset_ok"])
 
 
 if __name__ == "__main__":

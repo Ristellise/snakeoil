@@ -53,6 +53,12 @@ class Time(RubyObject):
     def sec(self) -> int:
         return self._dt.second
 
+    def usec(self) -> int:
+        """Ruby ``Time#usec`` — microseconds (0..999999)."""
+        return self._dt.microsecond
+
+    tv_usec = usec
+
     def min(self) -> int:
         return self._dt.minute
 

@@ -332,3 +332,14 @@ class Hash(dict):
             except BreakFromBlock:
                 pass
         return self
+
+    each_pair = each
+
+    def untaint(self) -> "Hash":
+        return self
+
+    def taint(self) -> "Hash":
+        return self
+
+    def tainted(self) -> bool:
+        return False

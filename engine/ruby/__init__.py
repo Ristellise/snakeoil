@@ -12,10 +12,12 @@ from .rb_time import Time
 from .marshal import Marshal
 from .rb_math import Math
 from .rb_gc import GC
+from .rb_zlib import Zlib
 from .rb_fiber import Fiber, FiberError
 from .exceptions import (
     StandardError,
     RGSSError,
+    RGSSReset,
     ArgumentError,
     RangeError,
     FloatDomainError,
@@ -121,10 +123,12 @@ __all__ = [
     "Marshal",
     "Math",
     "GC",
+    "Zlib",
     "Fiber",
     "FiberError",
     "StandardError",
     "RGSSError",
+    "RGSSReset",
     "ArgumentError",
     "RangeError",
     "FloatDomainError",

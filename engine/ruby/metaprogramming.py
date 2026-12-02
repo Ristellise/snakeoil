@@ -632,6 +632,25 @@ class RubyClassMeta(type):
     private_method_defined = method_defined
     protected_method_defined = method_defined
 
+    def superclass(cls) -> type | None:
+        """Ruby ``Class#superclass`` — direct Ruby superclass, or ``None`` at root."""
+        if cls is RubyObject:
+            return None
+        for base in cls.__bases__:
+            if base is not object:
+                return base
+        return RubyObject
+
+    def untaint(cls) -> type:
+        """Ruby ``Object#untaint`` on class/module objects — no-op returning cls."""
+        return cls
+
+    def taint(cls) -> type:
+        return cls
+
+    def tainted(cls) -> bool:
+        return False
+
     def __getattr__(cls, name: str) -> Any:
         """Return ``None`` for unset class/module ivars (``@var``/``@@var``) and remap ``?``/``!``."""
         if name.startswith("cls_") or (name.startswith("_") and not name.startswith("__")):
@@ -811,6 +830,21 @@ class RubyObject(metaclass=RubyClassMeta):
     @_dual_method
     def frozen(self) -> bool:
         """Ruby ``Object#frozen?`` — always false (no freeze support)."""
+        return False
+
+    @_dual_method
+    def untaint(self) -> "RubyObject":
+        """Ruby ``Object#untaint`` — no-op returning self."""
+        return self
+
+    @_dual_method
+    def taint(self) -> "RubyObject":
+        """Ruby ``Object#taint`` — no-op returning self."""
+        return self
+
+    @_dual_method
+    def tainted(self) -> bool:
+        """Ruby ``Object#tainted?`` — always false."""
         return False
 
     @_dual_method

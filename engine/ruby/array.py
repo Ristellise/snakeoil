@@ -902,6 +902,15 @@ class Array(list):
         random.shuffle(self)
         return self
 
+    def untaint(self) -> "Array":
+        return self
+
+    def taint(self) -> "Array":
+        return self
+
+    def tainted(self) -> bool:
+        return False
+
     def combination(self, n: int, block: Any = None) -> "Array":
         """Ruby ``Array#combination(n)`` — combinations of length *n*."""
         import itertools

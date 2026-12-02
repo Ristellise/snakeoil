@@ -900,6 +900,16 @@ class RubyString(UserString):
         """Ruby ``freeze`` — no-op. Returns self."""
         return self
 
+    def untaint(self) -> "RubyString":
+        """Ruby ``Object#untaint`` — no-op. Returns self."""
+        return self
+
+    def taint(self) -> "RubyString":
+        return self
+
+    def tainted(self) -> bool:
+        return False
+
     def inspect(self) -> "RubyString":
         """Ruby ``inspect`` — quoted, escaped representation."""
         return RubyString('"' + self.data.replace('"', '\\"') + '"')
