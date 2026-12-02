@@ -1000,7 +1000,10 @@ class Sprite(Renderable):
     # (``def angle=; super; end``) resolve. Sprite.__setattr__ handles the
     # bitmap auto-src_rect side effect, so set_bitmap routes through it.
     def set_opacity(self, value: Any) -> None:
-        object.__setattr__(self, "_rgss_opacity", value)
+        object.__setattr__(self, "_rgss_opacity", max(0, min(255, int(value))))
+
+    def set_bush_opacity(self, value: Any) -> None:
+        object.__setattr__(self, "_rgss_bush_opacity", max(0, min(255, int(value))))
 
     def set_angle(self, value: Any) -> None:
         object.__setattr__(self, "_rgss_angle", value)
@@ -1323,7 +1326,7 @@ class Plane(Renderable):
         object.__setattr__(self, "_rgss_zoom_y", value)
 
     def set_opacity(self, value: Any) -> None:
-        object.__setattr__(self, "_rgss_opacity", value)
+        object.__setattr__(self, "_rgss_opacity", max(0, min(255, int(value))))
 
     def set_blend_type(self, value: Any) -> None:
         object.__setattr__(self, "_rgss_blend_type", value)
@@ -2218,20 +2221,20 @@ class Window(Renderable):
         self._rgss_active = bool(value)
 
     def set_opacity(self, value: int) -> None:
-        """Ruby ``Window#opacity=``."""
-        self._rgss_opacity = int(value)
+        """Ruby ``Window#opacity=`` (clamped to 0..255 per RGSS3)."""
+        self._rgss_opacity = max(0, min(255, int(value)))
 
     def set_back_opacity(self, value: int) -> None:
-        """Ruby ``Window#back_opacity=``."""
-        self._rgss_back_opacity = int(value)
+        """Ruby ``Window#back_opacity=`` (clamped to 0..255 per RGSS3)."""
+        self._rgss_back_opacity = max(0, min(255, int(value)))
 
     def set_contents_opacity(self, value: int) -> None:
-        """Ruby ``Window#contents_opacity=``."""
-        self._rgss_contents_opacity = int(value)
+        """Ruby ``Window#contents_opacity=`` (clamped to 0..255 per RGSS3)."""
+        self._rgss_contents_opacity = max(0, min(255, int(value)))
 
     def set_openness(self, value: int) -> None:
-        """Ruby ``Window#openness=``."""
-        self._rgss_openness = int(value)
+        """Ruby ``Window#openness=`` (clamped to 0..255 per RGSS3)."""
+        self._rgss_openness = max(0, min(255, int(value)))
 
     def set_windowskin(self, value: Any) -> None:
         """Ruby ``Window#windowskin=``."""

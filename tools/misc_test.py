@@ -856,8 +856,25 @@ class RpgPhase2AndFileIO(unittest.TestCase):
             w._width = 999
             self.assertEqual(w.width(), 200)
             self.assertEqual(w._width, 999)
+            w.opacity = 999
+            self.assertEqual(w.opacity(), 255)
+            w.opacity = -20
+            self.assertEqual(w.opacity(), 0)
+            w.openness = 300
+            self.assertEqual(w.openness(), 255)
         finally:
             w.dispose()
+
+        s2 = Sprite()
+        try:
+            s2.opacity = 500
+            self.assertEqual(s2.opacity(), 255)
+            s2.opacity = s2.opacity() - 10
+            self.assertEqual(s2.opacity(), 245)
+            s2.opacity = -50
+            self.assertEqual(s2.opacity(), 0)
+        finally:
+            s2.dispose()
 
     def test_table_out_of_bounds_returns_nil(self) -> None:
         from engine.builtin import Table

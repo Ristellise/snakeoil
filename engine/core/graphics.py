@@ -92,6 +92,8 @@ class _GraphicsMeta(RubyClassMeta):
 
     def __setattr__(cls, name: str, value: Any) -> None:
         if name in cls._props:
+            if name == "brightness":
+                value = max(0, min(255, int(value)))
             cls._props[name] = value
         else:
             super().__setattr__(name, value)
