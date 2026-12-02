@@ -821,6 +821,11 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         self.assertTrue(ns["before"])
         self.assertFalse(ns["after"])
 
+    def test_graphics_freeze_not_stripped(self) -> None:
+        out = transpile("Graphics.freeze\nx = 'hi'.freeze\n")
+        self.assertIn("Graphics.freeze()", out)
+        self.assertNotIn(".freeze()", out.replace("Graphics.freeze()", ""))
+
     def test_renderable_rgss_props_isolated_from_ruby_ivars(self) -> None:
         from engine.core.renderables import Sprite, Window
 

@@ -62,7 +62,11 @@ def route_is_a(ctx: _CallCtx) -> ast.expr | None:
 
 
 def route_freeze(ctx: _CallCtx) -> ast.expr | None:
-    # freeze: return the receiver (no-op)
+    # RGSS `Graphics.freeze` captures the screen for `Graphics.transition` —
+    # never strip it as a Ruby `Object#freeze` no-op.
+    if isinstance(ctx.recv_expr, ast.Name) and ctx.recv_expr.id == "Graphics":
+        return None
+    # Object#freeze: return the receiver (no-op)
     if ctx.args:
         return None
     return ctx.recv_expr

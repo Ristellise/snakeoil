@@ -354,6 +354,11 @@ class Graphics(metaclass=_GraphicsMeta):
         """Ruby ``Graphics.transition([duration[, filename[, vague]]])`` — crossfade or rule-bitmap wipe."""
         import ctypes
 
+        # Per RGSS3 spec, Graphics.transition restores brightness to 255 while
+        # transitioning from the frozen frame to the new scene (e.g. after
+        # Scene_Gameover#fadeout_all -> Scene_Title).
+        Graphics._props["brightness"] = 255
+
         d = int(duration) if duration is not None else 10
         if d <= 0 or Graphics._frozen_texture is None:
             if Graphics._frozen_texture is not None:
