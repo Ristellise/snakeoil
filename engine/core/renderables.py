@@ -39,6 +39,10 @@ class Viewport:
     ``viewport.z()`` reads work.
     """
 
+    _RGSS_PROPS: frozenset[str] = frozenset({
+        "rect", "z", "ox", "oy", "visible", "color", "tone", "disposed",
+    })
+
     def __init__(
         self,
         x: Rect | int = 0,
@@ -47,20 +51,20 @@ class Viewport:
         height: int | None = None,
     ) -> None:
         if isinstance(x, Rect):
-            self.rect = x
+            self._rgss_rect = x
         else:
             from .graphics import Graphics
 
             w = Graphics._width if width is None else width
             h = Graphics._height if height is None else height
-            self.rect = Rect(x, y, w, h)
-        self.z = 0
-        self.ox = 0
-        self.oy = 0
-        self.visible = True
-        self.color = Color(0, 0, 0, 0)
-        self.tone = Tone(0, 0, 0, 0)
-        self.disposed = False
+            self._rgss_rect = Rect(x, y, w, h)
+        self._rgss_z = 0
+        self._rgss_ox = 0
+        self._rgss_oy = 0
+        self._rgss_visible = True
+        self._rgss_color = Color(0, 0, 0, 0)
+        self._rgss_tone = Tone(0, 0, 0, 0)
+        self._rgss_disposed = False
         self._flash_color: Color | None = None
         self._flash_duration: int = 0
         self._flash_max_duration: int = 1
@@ -73,6 +77,8 @@ class Viewport:
             raise AttributeError(name)
         if name.startswith("_"):
             return None
+        if name in type(self)._RGSS_PROPS:
+            return _make_callable(object.__getattribute__(self, "_rgss_" + name))
         try:
             return _make_callable(object.__getattribute__(self, "_" + name))
         except AttributeError:
@@ -84,28 +90,30 @@ class Viewport:
     def __setattr__(self, name: str, value: Any) -> None:
         if name.startswith("_"):
             object.__setattr__(self, name, value)
+        elif name in type(self)._RGSS_PROPS:
+            object.__setattr__(self, "_rgss_" + name, value)
         else:
             object.__setattr__(self, "_" + name, value)
 
     def dispose(self) -> None:
         """Mark this viewport as disposed (removed from rendering)."""
-        self._disposed = True
+        self._rgss_disposed = True
         if self in _state._elements:
             _state._elements.remove(self)
 
     def disposed(self) -> bool:
         """Ruby ``disposed?``."""
-        return self._disposed
+        return self._rgss_disposed
 
     def visible(self) -> bool:
         """Ruby ``visible``."""
-        return self._visible
+        return self._rgss_visible
 
     def render(self, renderer: Any) -> None:
         """Render viewport color/tone overlays over the viewport rect."""
-        if not self._visible or self._disposed:
+        if not self._rgss_visible or self._rgss_disposed:
             return
-        r = self._rect
+        r = self._rgss_rect
         rx, ry, rw, rh = int(r._x), int(r._y), int(r._width), int(r._height)
         if rw <= 0 or rh <= 0:
             return
@@ -113,7 +121,7 @@ class Viewport:
             renderer.sdlrenderer, sdl2.SDL_BLENDMODE_BLEND
         )
         # Tone overlay (darken for negative tone, brighten for positive)
-        t = self._tone
+        t = self._rgss_tone
         if t is not None:
             tr, tg, tb = float(t._red), float(t._green), float(t._blue)
             avg = (tr + tg + tb) / 3.0
@@ -127,7 +135,7 @@ class Viewport:
                 cb = max(0, min(255, int(max(0.0, tb))))
                 renderer.fill((rx, ry, rw, rh), sdl2.ext.Color(cr, cg, cb, alpha))
         # Color overlay (flash / brightness fade via viewport3.color)
-        c = self._color
+        c = self._rgss_color
         if c is not None and c._alpha > 0:
             alpha = max(0, min(255, int(c._alpha)))
             cr = max(0, min(255, int(c._red)))
@@ -768,15 +776,19 @@ class Renderable(RubyObject, metaclass=RubyClassMeta):
     code accesses attributes via the ``_`` prefix directly.
     """
 
+    _RGSS_PROPS: frozenset[str] = frozenset({
+        "viewport", "x", "y", "z", "ox", "oy", "visible", "disposed",
+    })
+
     def __init__(self, viewport: Viewport | None = None) -> None:
-        self._viewport = viewport
-        self._x = 0
-        self._y = 0
-        self._z = 0
-        self._ox = 0
-        self._oy = 0
-        self._visible = True
-        self._disposed = False
+        self._rgss_viewport = viewport
+        self._rgss_x = 0
+        self._rgss_y = 0
+        self._rgss_z = 0
+        self._rgss_ox = 0
+        self._rgss_oy = 0
+        self._rgss_visible = True
+        self._rgss_disposed = False
         self._creation_id: int = _next_creation_id()
         _state._elements.append(self)
 
@@ -785,10 +797,10 @@ class Renderable(RubyObject, metaclass=RubyClassMeta):
         return id(self)
 
     def __getattr__(self, name: str) -> Any:
-        """Return a callable wrapper for a ``_``-prefixed attribute.
+        """Return a callable wrapper for a RGSS property or Ruby attribute.
 
-        Only called when normal lookup fails (i.e. the name is a property
-        stored as ``_name``, not a real method).
+        RGSS C-struct properties (``_RGSS_PROPS``) live in ``_rgss_<name>`` so
+        Ruby subclass ``@ivars`` (``_<name>``) never collide with them.
         Unset instance variables (``_``-prefixed) return ``None`` (Ruby nil).
         """
         if name.startswith("__"):
@@ -796,6 +808,11 @@ class Renderable(RubyObject, metaclass=RubyClassMeta):
         if name.startswith("_"):
             # Unset Ruby instance variable → nil
             return None
+        if name in type(self)._RGSS_PROPS:
+            try:
+                return _make_callable(object.__getattribute__(self, "_rgss_" + name))
+            except AttributeError:
+                pass
         try:
             return _make_callable(object.__getattribute__(self, "_" + name))
         except AttributeError:
@@ -805,9 +822,9 @@ class Renderable(RubyObject, metaclass=RubyClassMeta):
         return _remap_bang_is(self, name)
 
     def __setattr__(self, name: str, value: Any) -> None:
-        """Route non-underscore names to ``_`` prefix; underscore as-is.
+        """Route RGSS properties to ``_rgss_`` prefix; Ruby ``@ivars`` as-is.
 
-        If a ``set_<name>`` method exists (from a Ruby ``def name=`` setter or
+        If a 1-arg ``set_<name>`` method exists (from a Ruby ``def name=`` setter or
         ``alias _foo= bar=``), call it instead — Ruby setter semantics.
         """
         if name.startswith("cls_"):
@@ -840,12 +857,14 @@ class Renderable(RubyObject, metaclass=RubyClassMeta):
                     return
         if name.startswith("_"):
             object.__setattr__(self, name, value)
+        elif name in type(self)._RGSS_PROPS:
+            object.__setattr__(self, "_rgss_" + name, value)
         else:
             object.__setattr__(self, "_" + name, value)
 
     def dispose(self) -> None:
         """Mark as disposed and remove from the render list."""
-        self._disposed = True
+        self._rgss_disposed = True
         if self in _state._elements:
             _state._elements.remove(self)
 
@@ -854,29 +873,29 @@ class Renderable(RubyObject, metaclass=RubyClassMeta):
     # these, ``super().set_viewport(v)`` fails because the engine uses
     # __setattr__ (not set_ methods) for assignment.
     def set_viewport(self, value: Any) -> None:
-        object.__setattr__(self, "_viewport", value)
+        object.__setattr__(self, "_rgss_viewport", value)
 
     def set_x(self, value: Any) -> None:
-        object.__setattr__(self, "_x", value)
+        object.__setattr__(self, "_rgss_x", value)
 
     def set_y(self, value: Any) -> None:
-        object.__setattr__(self, "_y", value)
+        object.__setattr__(self, "_rgss_y", value)
 
     def set_z(self, value: Any) -> None:
-        object.__setattr__(self, "_z", value)
+        object.__setattr__(self, "_rgss_z", value)
 
     def set_ox(self, value: Any) -> None:
-        object.__setattr__(self, "_ox", value)
+        object.__setattr__(self, "_rgss_ox", value)
 
     def set_oy(self, value: Any) -> None:
-        object.__setattr__(self, "_oy", value)
+        object.__setattr__(self, "_rgss_oy", value)
 
     def set_visible(self, value: Any) -> None:
-        object.__setattr__(self, "_visible", value)
+        object.__setattr__(self, "_rgss_visible", value)
 
     def disposed(self) -> bool:
         """Ruby ``disposed?`` — True if this element has been disposed."""
-        return self._disposed
+        return self._rgss_disposed
 
     def update(self) -> None:
         """Per-frame update — no-op for plain renderables."""
@@ -894,6 +913,13 @@ class Renderable(RubyObject, metaclass=RubyClassMeta):
 class Sprite(Renderable):
     """A sprite: a bitmap drawn at a position with optional transform."""
 
+    _RGSS_PROPS: frozenset[str] = Renderable._RGSS_PROPS | frozenset({
+        "bitmap", "src_rect", "opacity", "angle", "zoom_x", "zoom_y",
+        "color", "tone", "blend_type", "mirror",
+        "wave_amp", "wave_length", "wave_speed", "wave_phase",
+        "bush_depth", "bush_opacity",
+    })
+
     bitmap: Bitmap | None
     src_rect: Rect
     opacity: int
@@ -903,23 +929,23 @@ class Sprite(Renderable):
 
     def __init__(self, viewport: Viewport | None = None) -> None:
         super().__init__(viewport)
-        self._src_rect = Rect(0, 0, 0, 0)
-        self._bitmap = None
-        self._opacity = 255
-        self._angle = 0
-        self._zoom_x = 1.0
-        self._zoom_y = 1.0
+        self._rgss_src_rect = Rect(0, 0, 0, 0)
+        self._rgss_bitmap = None
+        self._rgss_opacity = 255
+        self._rgss_angle = 0
+        self._rgss_zoom_x = 1.0
+        self._rgss_zoom_y = 1.0
         # RGSS Sprite attributes (helpfile gc_sprite.html) not yet set above.
-        self._color = Color(0, 0, 0, 0)
-        self._tone = Tone(0, 0, 0, 0)
-        self._blend_type = 0
-        self._mirror = False
-        self._wave_amp = 0
-        self._wave_length = 180
-        self._wave_speed = 360
-        self._wave_phase = 0.0
-        self._bush_depth = 0
-        self._bush_opacity = 128
+        self._rgss_color = Color(0, 0, 0, 0)
+        self._rgss_tone = Tone(0, 0, 0, 0)
+        self._rgss_blend_type = 0
+        self._rgss_mirror = False
+        self._rgss_wave_amp = 0
+        self._rgss_wave_length = 180
+        self._rgss_wave_speed = 360
+        self._rgss_wave_phase = 0.0
+        self._rgss_bush_depth = 0
+        self._rgss_bush_opacity = 128
         self._flash_color: Color | None = None
         self._flash_duration: int = 0
         self._flash_max_duration: int = 1
@@ -939,9 +965,9 @@ class Sprite(Renderable):
         super().__setattr__(name, value)
         if name == "bitmap" and value is not None:
             try:
-                sr = self._src_rect
+                sr = self._rgss_src_rect
                 if sr.width == 0 or sr.height == 0:
-                    self._src_rect = Rect(0, 0, value.width(), value.height())
+                    self._rgss_src_rect = Rect(0, 0, value.width(), value.height())
             except AttributeError:
                 pass  # src_rect not set yet (during __init__)
 
@@ -967,57 +993,57 @@ class Sprite(Renderable):
             if self._flash_duration <= 0:
                 self._flash_color = None
                 self._flash_hide = False
-        if self._wave_amp and float(self._wave_amp) != 0:
-            self._wave_phase = (float(self._wave_phase) + float(self._wave_speed) / 60.0) % 360.0
+        if self._rgss_wave_amp and float(self._rgss_wave_amp) != 0:
+            self._rgss_wave_phase = (float(self._rgss_wave_phase) + float(self._rgss_wave_speed) / 60.0) % 360.0
 
     # Explicit set_ methods for Sprite attributes so subclass ``super`` calls
     # (``def angle=; super; end``) resolve. Sprite.__setattr__ handles the
     # bitmap auto-src_rect side effect, so set_bitmap routes through it.
     def set_opacity(self, value: Any) -> None:
-        object.__setattr__(self, "_opacity", value)
+        object.__setattr__(self, "_rgss_opacity", value)
 
     def set_angle(self, value: Any) -> None:
-        object.__setattr__(self, "_angle", value)
+        object.__setattr__(self, "_rgss_angle", value)
 
     def set_zoom_x(self, value: Any) -> None:
-        object.__setattr__(self, "_zoom_x", value)
+        object.__setattr__(self, "_rgss_zoom_x", value)
 
     def set_zoom_y(self, value: Any) -> None:
-        object.__setattr__(self, "_zoom_y", value)
+        object.__setattr__(self, "_rgss_zoom_y", value)
 
     def set_color(self, value: Any) -> None:
-        object.__setattr__(self, "_color", value)
+        object.__setattr__(self, "_rgss_color", value)
 
     def set_tone(self, value: Any) -> None:
-        object.__setattr__(self, "_tone", value)
+        object.__setattr__(self, "_rgss_tone", value)
 
     def set_blend_type(self, value: Any) -> None:
-        object.__setattr__(self, "_blend_type", value)
+        object.__setattr__(self, "_rgss_blend_type", value)
 
     def set_mirror(self, value: Any) -> None:
-        object.__setattr__(self, "_mirror", value)
+        object.__setattr__(self, "_rgss_mirror", value)
 
     def set_bitmap(self, value: Any) -> None:
-        object.__setattr__(self, "_bitmap", value)
+        object.__setattr__(self, "_rgss_bitmap", value)
         # Auto-update src_rect to full bitmap if zero (matches __setattr__).
         if value is not None:
             try:
-                sr = self._src_rect
+                sr = self._rgss_src_rect
                 if sr.width == 0 or sr.height == 0:
-                    self._src_rect = Rect(0, 0, value.width(), value.height())
+                    self._rgss_src_rect = Rect(0, 0, value.width(), value.height())
             except AttributeError:
                 pass
 
     def set_src_rect(self, value: Any) -> None:
-        object.__setattr__(self, "_src_rect", value)
+        object.__setattr__(self, "_rgss_src_rect", value)
 
     def width(self) -> int:
         """Ruby ``Sprite#width`` — equivalent to ``src_rect.width``."""
-        return self._src_rect.width
+        return self._rgss_src_rect.width
 
     def height(self) -> int:
         """Ruby ``Sprite#height`` — equivalent to ``src_rect.height``."""
-        return self._src_rect.height
+        return self._rgss_src_rect.height
 
     def _get_tinted_subtexture(
         self,
@@ -1038,7 +1064,7 @@ class Sprite(Renderable):
         """Build or return a cached ``sw x sh`` ``SDL_Texture`` with RGSS3 ``tone`` + ``color`` applied."""
         import ctypes
 
-        surf = self._bitmap._sdl_surface  # type: ignore[union-attr]
+        surf = self._rgss_bitmap._sdl_surface  # type: ignore[union-attr]
         key = (id(surf), sx, sy, sw, sh, tr, tg, tb, tgray, cr, cg, cb, ca)
         if self._tinted_key == key and self._tinted_tex is not None:
             return self._tinted_tex
@@ -1097,21 +1123,21 @@ class Sprite(Renderable):
         """Render the sprite's bitmap (if visible) to the renderer."""
         import math
 
-        if not self._bitmap or not self._visible or self._flash_hide or self._bitmap.disposed():
+        if not self._rgss_bitmap or not self._rgss_visible or self._flash_hide or self._rgss_bitmap.disposed():
             return
-        op = max(0, min(255, int(self._opacity) if self._opacity is not None else 255))
+        op = max(0, min(255, int(self._rgss_opacity) if self._rgss_opacity is not None else 255))
         if op <= 0:
             return
 
-        bw = self._bitmap.width()
-        bh = self._bitmap.height()
+        bw = self._rgss_bitmap.width()
+        bh = self._rgss_bitmap.height()
         if bw <= 0 or bh <= 0:
             return
 
-        sx = int(self._src_rect.x)
-        sy = int(self._src_rect.y)
-        sw = int(self._src_rect.width) if self._src_rect.width > 0 else bw
-        sh = int(self._src_rect.height) if self._src_rect.height > 0 else bh
+        sx = int(self._rgss_src_rect.x)
+        sy = int(self._rgss_src_rect.y)
+        sw = int(self._rgss_src_rect.width) if self._rgss_src_rect.width > 0 else bw
+        sh = int(self._rgss_src_rect.height) if self._rgss_src_rect.height > 0 else bh
         # Clamp src_rect within bitmap bounds
         if sx < 0:
             sw += sx
@@ -1126,8 +1152,8 @@ class Sprite(Renderable):
         if sw <= 0 or sh <= 0:
             return
 
-        t = self._tone
-        c = self._color
+        t = self._rgss_tone
+        c = self._rgss_color
         tr = int(t._red) if t is not None else 0
         tg = int(t._green) if t is not None else 0
         tb = int(t._blue) if t is not None else 0
@@ -1154,13 +1180,13 @@ class Sprite(Renderable):
                 return
             tex_sx, tex_sy = 0, 0
         else:
-            texture = self._bitmap.get_texture(renderer)
+            texture = self._rgss_bitmap.get_texture(renderer)
             if not texture:
                 return
             tx_ptr = texture.tx
             tex_sx, tex_sy = sx, sy
 
-        bt = int(self._blend_type) if self._blend_type is not None else 0
+        bt = int(self._rgss_blend_type) if self._rgss_blend_type is not None else 0
         if bt == 1:
             blend = sdl2.SDL_BLENDMODE_ADD
         elif bt == 2:
@@ -1178,22 +1204,22 @@ class Sprite(Renderable):
             blend = sdl2.SDL_BLENDMODE_BLEND
         sdl2.SDL_SetTextureBlendMode(tx_ptr, blend)
 
-        vp = self._viewport
-        vx = vp._rect.x - vp._ox if vp else 0
-        vy = vp._rect.y - vp._oy if vp else 0
-        zx = float(self._zoom_x) if self._zoom_x is not None else 1.0
-        zy = float(self._zoom_y) if self._zoom_y is not None else 1.0
+        vp = self._rgss_viewport
+        vx = vp._rgss_rect.x - vp._rgss_ox if vp else 0
+        vy = vp._rgss_rect.y - vp._rgss_oy if vp else 0
+        zx = float(self._rgss_zoom_x) if self._rgss_zoom_x is not None else 1.0
+        zy = float(self._rgss_zoom_y) if self._rgss_zoom_y is not None else 1.0
         if zx <= 0 or zy <= 0:
             return
 
-        dst_x = int(self._x + vx - self._ox * zx)
-        dst_y = int(self._y + vy - self._oy * zy)
+        dst_x = int(self._rgss_x + vx - self._rgss_ox * zx)
+        dst_y = int(self._rgss_y + vy - self._rgss_oy * zy)
         dst_w = max(1, int(sw * zx))
         dst_h = max(1, int(sh * zy))
         # RGSS3 angle is counter-clockwise degrees; SDL_RenderCopyEx is clockwise
-        angle = -float(self._angle) if self._angle else 0.0
-        flip = sdl2.SDL_FLIP_HORIZONTAL if self._mirror else sdl2.SDL_FLIP_NONE
-        center = sdl2.SDL_Point(int(self._ox * zx), int(self._oy * zy))
+        angle = -float(self._rgss_angle) if self._rgss_angle else 0.0
+        flip = sdl2.SDL_FLIP_HORIZONTAL if self._rgss_mirror else sdl2.SDL_FLIP_NONE
+        center = sdl2.SDL_Point(int(self._rgss_ox * zx), int(self._rgss_oy * zy))
         sdlr = renderer.sdlrenderer
 
         from engine import mods
@@ -1204,10 +1230,10 @@ class Sprite(Renderable):
             maybe_render_foot_shadow(self, sdlr, dst_x, dst_y, dst_w, dst_h, op)
 
         # Wave distortion path (4px horizontal scanline strips)
-        w_amp = float(self._wave_amp) if self._wave_amp else 0.0
+        w_amp = float(self._rgss_wave_amp) if self._rgss_wave_amp else 0.0
         if w_amp > 0 and angle == 0.0:
-            w_len = max(1.0, float(self._wave_length or 180))
-            w_phase = float(self._wave_phase or 0.0)
+            w_len = max(1.0, float(self._rgss_wave_length or 180))
+            w_phase = float(self._rgss_wave_phase or 0.0)
             sdl2.SDL_SetTextureAlphaMod(tx_ptr, op)
             step = 4
             for row in range(0, sh, step):
@@ -1224,7 +1250,7 @@ class Sprite(Renderable):
             return
 
         # Bush depth path (bottom bush_depth pixels drawn at bush_opacity)
-        b_depth = int(self._bush_depth) if self._bush_depth else 0
+        b_depth = int(self._rgss_bush_depth) if self._rgss_bush_depth else 0
         if 0 < b_depth < sh and angle == 0.0:
             top_h = sh - b_depth
             top_dst_h = int(top_h * zy)
@@ -1240,7 +1266,7 @@ class Sprite(Renderable):
                     None,
                     flip,
                 )
-            b_op = max(0, min(255, int(self._bush_opacity if self._bush_opacity is not None else 128)))
+            b_op = max(0, min(255, int(self._rgss_bush_opacity if self._rgss_bush_opacity is not None else 128)))
             bush_alpha = (op * b_op) // 255
             if bush_alpha > 0 and bush_dst_h > 0:
                 sdl2.SDL_SetTextureAlphaMod(tx_ptr, bush_alpha)
@@ -1271,72 +1297,76 @@ class Sprite(Renderable):
 class Plane(Renderable):
     """A tiling plane — repeats a bitmap to fill the viewport."""
 
+    _RGSS_PROPS: frozenset[str] = Renderable._RGSS_PROPS | frozenset({
+        "bitmap", "zoom_x", "zoom_y", "opacity", "blend_type", "color", "tone",
+    })
+
     bitmap: Bitmap | None
 
     def __init__(self, viewport: Viewport | None = None) -> None:
         super().__init__(viewport)
-        self._bitmap = None
-        self._zoom_x = 1.0
-        self._zoom_y = 1.0
-        self._opacity = 255
-        self._blend_type = 0
-        self._color = Color(0, 0, 0, 0)
-        self._tone = Tone(0, 0, 0, 0)
+        self._rgss_bitmap = None
+        self._rgss_zoom_x = 1.0
+        self._rgss_zoom_y = 1.0
+        self._rgss_opacity = 255
+        self._rgss_blend_type = 0
+        self._rgss_color = Color(0, 0, 0, 0)
+        self._rgss_tone = Tone(0, 0, 0, 0)
 
     def set_bitmap(self, value: Any) -> None:
-        object.__setattr__(self, "_bitmap", value)
+        object.__setattr__(self, "_rgss_bitmap", value)
 
     def set_zoom_x(self, value: Any) -> None:
-        object.__setattr__(self, "_zoom_x", value)
+        object.__setattr__(self, "_rgss_zoom_x", value)
 
     def set_zoom_y(self, value: Any) -> None:
-        object.__setattr__(self, "_zoom_y", value)
+        object.__setattr__(self, "_rgss_zoom_y", value)
 
     def set_opacity(self, value: Any) -> None:
-        object.__setattr__(self, "_opacity", value)
+        object.__setattr__(self, "_rgss_opacity", value)
 
     def set_blend_type(self, value: Any) -> None:
-        object.__setattr__(self, "_blend_type", value)
+        object.__setattr__(self, "_rgss_blend_type", value)
 
     def set_color(self, value: Any) -> None:
-        object.__setattr__(self, "_color", value)
+        object.__setattr__(self, "_rgss_color", value)
 
     def set_tone(self, value: Any) -> None:
-        object.__setattr__(self, "_tone", value)
+        object.__setattr__(self, "_rgss_tone", value)
 
     def render(self, renderer: Any) -> None:
-        if not self._bitmap or not self._visible or self._bitmap.disposed():
+        if not self._rgss_bitmap or not self._rgss_visible or self._rgss_bitmap.disposed():
             return
-        op = int(self._opacity) if self._opacity is not None else 255
+        op = int(self._rgss_opacity) if self._rgss_opacity is not None else 255
         if op <= 0:
             return
-        bw = self._bitmap.width()
-        bh = self._bitmap.height()
+        bw = self._rgss_bitmap.width()
+        bh = self._rgss_bitmap.height()
         if bw <= 0 or bh <= 0:
             return
-        tw = max(1, int(bw * self._zoom_x))
-        th = max(1, int(bh * self._zoom_y))
-        texture = self._bitmap.get_texture(renderer)
+        tw = max(1, int(bw * self._rgss_zoom_x))
+        th = max(1, int(bh * self._rgss_zoom_y))
+        texture = self._rgss_bitmap.get_texture(renderer)
         if not texture:
             return
 
         sdl2.SDL_SetTextureAlphaMod(texture.tx, max(0, min(255, op)))
         blend = (
             sdl2.SDL_BLENDMODE_ADD
-            if self._blend_type == 1
+            if self._rgss_blend_type == 1
             else sdl2.SDL_BLENDMODE_BLEND
         )
         sdl2.SDL_SetTextureBlendMode(texture.tx, blend)
 
-        vp = self._viewport
+        vp = self._rgss_viewport
         if vp:
-            rx, ry, rw, rh = int(vp._rect.x), int(vp._rect.y), int(vp._rect.width), int(vp._rect.height)
+            rx, ry, rw, rh = int(vp._rgss_rect.x), int(vp._rgss_rect.y), int(vp._rgss_rect.width), int(vp._rgss_rect.height)
         else:
             from .graphics import Graphics
             rx, ry, rw, rh = 0, 0, Graphics.width(), Graphics.height()
 
-        ox = int(self._ox) % tw
-        oy = int(self._oy) % th
+        ox = int(self._rgss_ox) % tw
+        oy = int(self._rgss_oy) % th
         start_x = rx - ox
         start_y = ry - oy
 
@@ -1355,13 +1385,13 @@ class _TilemapUpperLayer(Renderable):
     def __init__(self, owner: "Tilemap", viewport: Viewport | None = None) -> None:
         super().__init__(viewport)
         self._owner = owner
-        self.z = 200
+        self._rgss_z = 200
 
     def render(self, renderer: Any) -> None:
         owner = self._owner
-        if owner is None or owner._disposed or not owner._visible:
+        if owner is None or owner._rgss_disposed or not owner._rgss_visible:
             return
-        self._viewport = owner._viewport
+        self._rgss_viewport = owner._rgss_viewport
         owner._render_pass(renderer, upper=True)
 
 
@@ -1371,16 +1401,19 @@ class Tilemap(Renderable):
     and `flash_data` overlays.
     """
 
+    _RGSS_PROPS: frozenset[str] = Renderable._RGSS_PROPS | frozenset({
+        "bitmaps", "map_data", "flash_data", "flags",
+    })
     _CHUNK_TILES = 64  # 64x64 tiles = 2048x2048 px per GPU texture chunk
 
     def __init__(self, viewport: Viewport | None = None) -> None:
         super().__init__(viewport)
         from ..ruby.array import Array
 
-        self._bitmaps = Array([None] * 9)
-        self._map_data = None
-        self._flash_data = None
-        self._flags = None
+        self._rgss_bitmaps = Array([None] * 9)
+        self._rgss_map_data = None
+        self._rgss_flash_data = None
+        self._rgss_flags = None
         self._upper_layer = _TilemapUpperLayer(self, viewport)
         self._baked_key: tuple | None = None
         # _baked_frames[anim_idx] = (lower_chunks, upper_chunks)
@@ -1452,11 +1485,11 @@ class Tilemap(Renderable):
     def _compute_bake_key(self) -> tuple:
         from engine import mods
 
-        md = self._map_data
-        fl = self._flags
+        md = self._rgss_map_data
+        fl = self._rgss_flags
         bmps = tuple(
             (id(b), id(getattr(b, "_sdl_surface", None))) if b is not None else None
-            for b in self._bitmaps[:9]
+            for b in self._rgss_bitmaps[:9]
         )
         return (
             id(md),
@@ -1472,12 +1505,12 @@ class Tilemap(Renderable):
         if self._baked_key == key and self._baked_frames:
             return
         self._free_baked()
-        md = self._map_data
+        md = self._rgss_map_data
         if md is None or md.xsize <= 0 or md.ysize <= 0:
             return
 
         mw, mh, mz = md.xsize, md.ysize, md.zsize
-        flags_data = self._flags.data if self._flags is not None else []
+        flags_data = self._rgss_flags.data if self._rgss_flags is not None else []
         flags_len = len(flags_data)
 
         # Detect whether the map contains any animated A1 tiles (2048..2815 except kinds 2,3)
@@ -1516,8 +1549,8 @@ class Tilemap(Renderable):
 
         # Prepare sheet textures with bake_blend
         sheet_tex: list[Any] = [None] * 9
-        for i in range(min(9, len(self._bitmaps))):
-            bmp = self._bitmaps[i]
+        for i in range(min(9, len(self._rgss_bitmaps))):
+            bmp = self._rgss_bitmaps[i]
             if bmp is not None and not bmp.disposed():
                 t = bmp.get_texture(renderer)
                 if t is not None:
@@ -1688,8 +1721,8 @@ class Tilemap(Renderable):
                 self._baked_frames.append((lower_chunks, upper_chunks))
         finally:
             # Restore standard blend mode on cached bitmap textures
-            for i in range(min(9, len(self._bitmaps))):
-                bmp = self._bitmaps[i]
+            for i in range(min(9, len(self._rgss_bitmaps))):
+                bmp = self._rgss_bitmaps[i]
                 if bmp is not None and not bmp.disposed() and bmp._cached_texture is not None:
                     sdl2.SDL_SetTextureBlendMode(bmp._cached_texture.tx, sdl2.SDL_BLENDMODE_BLEND)
             sdl2.SDL_SetRenderTarget(sdlr, prev_target)
@@ -1702,9 +1735,9 @@ class Tilemap(Renderable):
         self._render_pass(renderer, upper=False)
 
     def _render_pass(self, renderer: Any, upper: bool = False) -> None:
-        if not self._visible or self._disposed or self._map_data is None:
+        if not self._rgss_visible or self._rgss_disposed or self._rgss_map_data is None:
             return
-        md = self._map_data
+        md = self._rgss_map_data
         mw, mh = md.xsize, md.ysize
         if mw <= 0 or mh <= 0:
             return
@@ -1724,13 +1757,13 @@ class Tilemap(Renderable):
         from engine.mods.runtime import get_map_zoom
 
         zoom = get_map_zoom()
-        vp = self._viewport
-        vx = int(vp._rect.x - vp._ox) if vp else 0
-        vy = int(vp._rect.y - vp._oy) if vp else 0
-        vw = int((vp._rect.width if vp else Graphics.width()) / zoom)
-        vh = int((vp._rect.height if vp else Graphics.height()) / zoom)
-        ox = int(self._ox)
-        oy = int(self._oy)
+        vp = self._rgss_viewport
+        vx = int(vp._rgss_rect.x - vp._rgss_ox) if vp else 0
+        vy = int(vp._rgss_rect.y - vp._rgss_oy) if vp else 0
+        vw = int((vp._rgss_rect.width if vp else Graphics.width()) / zoom)
+        vh = int((vp._rgss_rect.height if vp else Graphics.height()) / zoom)
+        ox = int(self._rgss_ox)
+        oy = int(self._rgss_oy)
 
         # RGSS3 wraps horizontal/vertical map scrolling when ox/oy exceed bounds or go negative
         map_w_px = mw * 32
@@ -1748,8 +1781,8 @@ class Tilemap(Renderable):
                 sdl2.SDL_RenderCopy(sdlr, tex, None, dst_r)
 
         # Render flash_data overlay on the lower pass if present
-        if not upper and self._flash_data is not None:
-            fd = self._flash_data
+        if not upper and self._rgss_flash_data is not None:
+            fd = self._rgss_flash_data
             alpha = int(64 + 64 * abs(((int(Graphics._props.get("frame_count", 0)) % 40) - 20) / 20.0))
             sdl2.SDL_SetRenderDrawBlendMode(sdlr, sdl2.SDL_BLENDMODE_BLEND)
             start_tx = max(0, ox // 32)
@@ -1839,7 +1872,13 @@ class Tilemap(Renderable):
 
 
 class Window(Renderable):
-    """A window with a windowskin and contents bitmap. (Stub rendering.)"""
+    """A window with a windowskin and contents bitmap."""
+
+    _RGSS_PROPS: frozenset[str] = Renderable._RGSS_PROPS | frozenset({
+        "windowskin", "contents", "cursor_rect", "active", "arrows_visible",
+        "pause", "width", "height", "padding", "padding_bottom",
+        "opacity", "back_opacity", "contents_opacity", "openness", "tone",
+    })
 
     def __init__(
         self,
@@ -1850,23 +1889,23 @@ class Window(Renderable):
         viewport: Viewport | None = None,
     ) -> None:
         super().__init__(viewport)
-        self._windowskin = None
-        self._contents = Bitmap(1, 1)
-        self._x = x
-        self._y = y
-        self._width = width
-        self._height = height
-        self._z = 100
+        self._rgss_windowskin = None
+        self._rgss_contents = Bitmap(1, 1)
+        self._rgss_x = x
+        self._rgss_y = y
+        self._rgss_width = width
+        self._rgss_height = height
+        self._rgss_z = 100
         self._index = -1
-        self._cursor_rect = Rect(0, 0, 0, 0)
-        self._active = True
-        self._openness = 255
-        self._padding = 12
-        self._padding_bottom = 12
-        self._opacity = 255
-        self._back_opacity = 200
-        self._contents_opacity = 255
-        self._tone = Tone(0, 0, 0, 0)
+        self._rgss_cursor_rect = Rect(0, 0, 0, 0)
+        self._rgss_active = True
+        self._rgss_openness = 255
+        self._rgss_padding = 12
+        self._rgss_padding_bottom = 12
+        self._rgss_opacity = 255
+        self._rgss_back_opacity = 200
+        self._rgss_contents_opacity = 255
+        self._rgss_tone = Tone(0, 0, 0, 0)
         from ..ruby.array import Array
         from ..ruby.hash import Hash
 
@@ -1874,26 +1913,26 @@ class Window(Renderable):
             self._handler = Hash()
         if "_list" not in self.__dict__:
             self._list = Array()
-        self._arrows_visible = True
-        self._pause = False
+        self._rgss_arrows_visible = True
+        self._rgss_pause = False
 
     def render(self, renderer: Any) -> None:
         """Render the window: windowskin background + contents bitmap."""
-        if not self._visible:
+        if not self._rgss_visible:
             return
-        openness = max(0, min(255, int(self._openness)))
+        openness = max(0, min(255, int(self._rgss_openness)))
         if openness <= 0:
             return
 
         # Apply viewport offset if assigned
-        vp = self._viewport
-        vx = vp._rect.x - vp._ox if vp else 0
-        vy = vp._rect.y - vp._oy if vp else 0
+        vp = self._rgss_viewport
+        vx = vp._rgss_rect.x - vp._rgss_ox if vp else 0
+        vy = vp._rgss_rect.y - vp._rgss_oy if vp else 0
 
-        wx = int(self._x + vx)
-        wy = int(self._y + vy)
-        ww = int(self._width)
-        wh = int(self._height)
+        wx = int(self._rgss_x + vx)
+        wy = int(self._rgss_y + vy)
+        ww = int(self._rgss_width)
+        wh = int(self._rgss_height)
         if ww <= 0 or wh <= 0:
             return
 
@@ -1901,43 +1940,43 @@ class Window(Renderable):
         open_y = wy + (wh - open_h) // 2
 
         # Draw window background from windowskin (if available)
-        if self._windowskin and self._opacity > 0 and open_h > 0:
+        if self._rgss_windowskin and self._rgss_opacity > 0 and open_h > 0:
             self._render_background(renderer, wx, open_y, ww, open_h)
 
         if openness < 255:
             return
 
         # Draw contents bitmap (only when completely open)
-        if self._contents and self._contents_opacity > 0:
-            texture = self._contents.get_texture(renderer)
+        if self._rgss_contents and self._rgss_contents_opacity > 0:
+            texture = self._rgss_contents.get_texture(renderer)
             if texture:
                 sdl2.SDL_SetTextureAlphaMod(
-                    texture.tx, max(0, min(255, int(self._contents_opacity)))
+                    texture.tx, max(0, min(255, int(self._rgss_contents_opacity)))
                 )
-                pad = int(self._padding)
+                pad = int(self._rgss_padding)
                 cx = wx + pad
                 cy = wy + pad
                 cw = max(0, ww - pad * 2)
-                ch = max(0, wh - pad - int(self._padding_bottom))
+                ch = max(0, wh - pad - int(self._rgss_padding_bottom))
                 renderer.copy(
                     texture,
-                    srcrect=(int(self._ox), int(self._oy), cw, ch),
+                    srcrect=(int(self._rgss_ox), int(self._rgss_oy), cw, ch),
                     dstrect=(cx, cy, cw, ch),
                 )
 
         # Draw cursor rectangle (selection highlight)
-        if self._cursor_rect and self._windowskin:
+        if self._rgss_cursor_rect and self._rgss_windowskin:
             self._render_cursor(renderer, wx, wy)
 
         # Draw scroll arrows and message pause indicator
-        if self._windowskin:
+        if self._rgss_windowskin:
             self._render_arrows_and_pause(renderer, wx, wy, ww, wh)
 
     def _render_arrows_and_pause(
         self, renderer: Any, wx: int, wy: int, ww: int, wh: int
     ) -> None:
         """Render scroll arrows (`arrows_visible`) and message `pause` indicator."""
-        skin = self._windowskin
+        skin = self._rgss_windowskin
         if skin is None or skin._sdl_surface is None:
             return
         texture = skin.get_texture(renderer)
@@ -1949,13 +1988,13 @@ class Window(Renderable):
         sdl2.SDL_SetTextureColorMod(texture.tx, 255, 255, 255)
         sdl2.SDL_SetTextureAlphaMod(texture.tx, 255)
 
-        if self._arrows_visible and self._contents and self._opacity > 0:
-            pad = int(self._padding)
+        if self._rgss_arrows_visible and self._rgss_contents and self._rgss_opacity > 0:
+            pad = int(self._rgss_padding)
             cw = max(0, ww - pad * 2)
-            ch = max(0, wh - pad - int(self._padding_bottom))
-            ox = int(self._ox)
-            oy = int(self._oy)
-            if self._contents.height() - oy > ch:
+            ch = max(0, wh - pad - int(self._rgss_padding_bottom))
+            ox = int(self._rgss_ox)
+            oy = int(self._rgss_oy)
+            if self._rgss_contents.height() - oy > ch:
                 renderer.copy(
                     texture,
                     srcrect=(88, 40, 16, 8),
@@ -1967,7 +2006,7 @@ class Window(Renderable):
                     srcrect=(88, 16, 16, 8),
                     dstrect=(wx + ww // 2 - 8, wy + 4, 16, 8),
                 )
-            if self._contents.width() - ox > cw:
+            if self._rgss_contents.width() - ox > cw:
                 renderer.copy(
                     texture,
                     srcrect=(104, 24, 8, 16),
@@ -1980,7 +2019,7 @@ class Window(Renderable):
                     dstrect=(wx + 4, wy + wh // 2 - 8, 8, 16),
                 )
 
-        if self._pause:
+        if self._rgss_pause:
             p_frame = (fc // 8) % 4
             psx = 96 + (p_frame % 2) * 16
             psy = 64 + (p_frame // 2) * 16
@@ -1992,14 +2031,14 @@ class Window(Renderable):
 
     def _render_cursor(self, renderer: Any, wx: int, wy: int) -> None:
         """Draw the cursor rectangle from the windowskin (with RGSS3 active pulse)."""
-        cr = self._cursor_rect
+        cr = self._rgss_cursor_rect
         if cr is None:
             return
         cw = int(cr.width)
         ch = int(cr.height)
         if cw <= 0 or ch <= 0:
             return
-        skin = self._windowskin
+        skin = self._rgss_windowskin
         if skin is None or skin._sdl_surface is None:
             return
         texture = skin.get_texture(renderer)
@@ -2009,7 +2048,7 @@ class Window(Renderable):
         from .graphics import Graphics
 
         fc = int(Graphics._props.get("frame_count", 0))
-        if self._active:
+        if self._rgss_active:
             step = (fc % 40)
             tri = step if step < 20 else (40 - step)
             c_alpha = max(128, 255 - tri * 4)
@@ -2018,7 +2057,7 @@ class Window(Renderable):
         sdl2.SDL_SetTextureColorMod(texture.tx, 255, 255, 255)
         sdl2.SDL_SetTextureAlphaMod(texture.tx, c_alpha)
 
-        pad = int(self._padding)
+        pad = int(self._rgss_padding)
         cx = wx + pad + int(cr.x)
         cy = wy + pad + int(cr.y)
 
@@ -2050,20 +2089,20 @@ class Window(Renderable):
         self, renderer: Any, x: int, y: int, w: int, h: int
     ) -> None:
         """Draw the window background (gradient + tone + tiled pattern) and 9-slice border."""
-        skin = self._windowskin
+        skin = self._rgss_windowskin
         if skin is None or skin._sdl_surface is None:
             return
         texture = skin.get_texture(renderer)
         if texture is None:
             return
 
-        win_op = max(0, min(255, int(self._opacity)))
-        back_op = max(0, min(255, int(self._back_opacity)))
+        win_op = max(0, min(255, int(self._rgss_opacity)))
+        back_op = max(0, min(255, int(self._rgss_back_opacity)))
         bg_alpha = (win_op * back_op) // 255
 
         bx, by, bw, bh = x + 2, y + 2, max(0, w - 4), max(0, h - 4)
         if bg_alpha > 0 and bw > 0 and bh > 0:
-            tone = self._tone
+            tone = self._rgss_tone
             tr = int(tone._red) if tone is not None else 0
             tg = int(tone._green) if tone is not None else 0
             tb = int(tone._blue) if tone is not None else 0
@@ -2160,71 +2199,71 @@ class Window(Renderable):
 
     def set_width(self, value: int) -> None:
         """Ruby ``Window#width=``."""
-        self._width = int(value)
+        self._rgss_width = int(value)
 
     def set_height(self, value: int) -> None:
         """Ruby ``Window#height=``."""
-        self._height = int(value)
+        self._rgss_height = int(value)
 
     def set_padding(self, value: int) -> None:
         """Ruby ``Window#padding=``."""
-        self._padding = int(value)
+        self._rgss_padding = int(value)
 
     def set_padding_bottom(self, value: int) -> None:
         """Ruby ``Window#padding_bottom=``."""
-        self._padding_bottom = int(value)
+        self._rgss_padding_bottom = int(value)
 
     def set_active(self, value: bool) -> None:
         """Ruby ``Window#active=``."""
-        self._active = bool(value)
+        self._rgss_active = bool(value)
 
     def set_opacity(self, value: int) -> None:
         """Ruby ``Window#opacity=``."""
-        self._opacity = int(value)
+        self._rgss_opacity = int(value)
 
     def set_back_opacity(self, value: int) -> None:
         """Ruby ``Window#back_opacity=``."""
-        self._back_opacity = int(value)
+        self._rgss_back_opacity = int(value)
 
     def set_contents_opacity(self, value: int) -> None:
         """Ruby ``Window#contents_opacity=``."""
-        self._contents_opacity = int(value)
+        self._rgss_contents_opacity = int(value)
 
     def set_openness(self, value: int) -> None:
         """Ruby ``Window#openness=``."""
-        self._openness = int(value)
+        self._rgss_openness = int(value)
 
     def set_windowskin(self, value: Any) -> None:
         """Ruby ``Window#windowskin=``."""
-        object.__setattr__(self, "_windowskin", value)
+        object.__setattr__(self, "_rgss_windowskin", value)
 
     def set_contents(self, value: Any) -> None:
         """Ruby ``Window#contents=``."""
-        object.__setattr__(self, "_contents", value)
+        object.__setattr__(self, "_rgss_contents", value)
 
     def set_cursor_rect(self, value: Any) -> None:
         """Ruby ``Window#cursor_rect=``."""
-        object.__setattr__(self, "_cursor_rect", value)
+        object.__setattr__(self, "_rgss_cursor_rect", value)
 
     def set_tone(self, value: Any) -> None:
         """Ruby ``Window#tone=``."""
-        object.__setattr__(self, "_tone", value)
+        object.__setattr__(self, "_rgss_tone", value)
 
     def set_arrows_visible(self, value: Any) -> None:
         """Ruby ``Window#arrows_visible=``."""
-        object.__setattr__(self, "_arrows_visible", bool(value))
+        object.__setattr__(self, "_rgss_arrows_visible", bool(value))
 
     def set_pause(self, value: Any) -> None:
         """Ruby ``Window#pause=``."""
-        object.__setattr__(self, "_pause", bool(value))
+        object.__setattr__(self, "_rgss_pause", bool(value))
 
     def padding(self) -> int:
         """Ruby ``Window#padding``."""
-        return self._padding
+        return self._rgss_padding
 
     def padding_bottom(self) -> int:
         """Ruby ``Window#padding_bottom``."""
-        return self._padding_bottom
+        return self._rgss_padding_bottom
 
     def update_padding(self) -> None:
         """Ruby ``Window_Base#update_padding``."""
@@ -2236,20 +2275,20 @@ class Window(Renderable):
 
     def open_is(self) -> bool:
         """Ruby ``Window#open?``."""
-        return self._openness >= 255
+        return self._rgss_openness >= 255
 
     def close_is(self) -> bool:
         """Ruby ``Window#close?``."""
-        return self._openness <= 0
+        return self._rgss_openness <= 0
 
     def activate(self) -> "Window":
         """Ruby ``Window#activate``."""
-        self._active = True
+        self._rgss_active = True
         return self
 
     def deactivate(self) -> "Window":
         """Ruby ``Window#deactivate``."""
-        self._active = False
+        self._rgss_active = False
         return self
 
     def index(self) -> int:
@@ -2266,8 +2305,8 @@ class Window(Renderable):
 
     def create_contents(self) -> None:
         """Ruby ``Window_Base#create_contents``."""
-        w = max(0, self._width - self._padding * 2)
-        h = max(0, self._height - self._padding * 2)
+        w = max(0, self._rgss_width - self._rgss_padding * 2)
+        h = max(0, self._rgss_height - self._rgss_padding * 2)
         self.contents = Bitmap(w, h)
 
     def dispose(self) -> None:
@@ -2294,21 +2333,21 @@ class Window(Renderable):
 
     def contents_width(self) -> int:
         """Ruby ``Window_Selectable#contents_width``."""
-        return max(0, self._width - self._padding * 2)
+        return max(0, self._rgss_width - self._rgss_padding * 2)
 
     def contents_height(self) -> int:
         """Ruby ``Window_Selectable#contents_height``."""
-        return max(0, self._height - self._padding * 2)
+        return max(0, self._rgss_height - self._rgss_padding * 2)
 
     def draw_text(self, *args: Any) -> None:
         """Ruby ``Bitmap#draw_text`` — delegate to contents bitmap."""
-        if self._contents:
-            self._contents.draw_text(*args)
+        if self._rgss_contents:
+            self._rgss_contents.draw_text(*args)
 
     def text_size(self, str_: str) -> Rect:
         """Ruby ``Bitmap#text_size`` — delegate to contents bitmap."""
-        if self._contents:
-            return self._contents.text_size(str_)
+        if self._rgss_contents:
+            return self._rgss_contents.text_size(str_)
         return Rect(0, 0, 0, 0)
 
     def change_color(self, *args: Any) -> None:
@@ -2329,7 +2368,7 @@ class Window(Renderable):
     def item_rect(self, index: int) -> Rect:
         """Ruby ``Window_Selectable#item_rect``."""
         rect = Rect(0, 0, 0, 0)
-        rect._width = self._width - self._padding * 2
+        rect._width = self._rgss_width - self._rgss_padding * 2
         rect._height = self.item_height()
         rect._y = int(index) * self.item_height()
         return rect

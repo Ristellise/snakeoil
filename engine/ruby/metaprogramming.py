@@ -1018,7 +1018,7 @@ class RubyObject(metaclass=RubyClassMeta):
         return Array([
             RubyString(f"@{k[1:]}")
             for k in self.__dict__
-            if k.startswith("_") and not k.startswith("__")
+            if k.startswith("_") and not k.startswith("__") and not k.startswith("_rgss_")
         ])
 
 

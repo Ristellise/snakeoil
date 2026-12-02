@@ -226,7 +226,7 @@ def _collect_lines() -> list[tuple[str, tuple[int, int, int]]]:
     n_spr = n_win = n_vp = n_tm = 0
     active_n = 0
     for e in _state._elements:
-        if getattr(e, "_disposed", False):
+        if getattr(e, "_rgss_disposed", False):
             continue
         active_n += 1
         if isinstance(e, Sprite):

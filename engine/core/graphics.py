@@ -68,13 +68,13 @@ def _element_sort_key(e: Any) -> tuple[int, int, int, int, int, int, int]:
 
     cid = int(getattr(e, "_creation_id", 0))
     if isinstance(e, Viewport):
-        return (int(getattr(e, "_z", 0)), 0, cid, 1, 0, 0, 0)
-    ey = int(getattr(e, "_y", 0) or 0) if isinstance(e, Sprite) else 0
-    vp = getattr(e, "_viewport", None)
+        return (int(getattr(e, "_rgss_z", 0)), 0, cid, 1, 0, 0, 0)
+    ey = int(getattr(e, "_rgss_y", 0) or 0) if isinstance(e, Sprite) else 0
+    vp = getattr(e, "_rgss_viewport", None)
     if vp is not None:
         vp_cid = int(getattr(vp, "_creation_id", 0))
-        return (int(getattr(vp, "_z", 0)), 0, vp_cid, 0, int(getattr(e, "_z", 0)), ey, cid)
-    return (int(getattr(e, "_z", 0)), ey, cid, 0, 0, 0, 0)
+        return (int(getattr(vp, "_rgss_z", 0)), 0, vp_cid, 0, int(getattr(e, "_rgss_z", 0)), ey, cid)
+    return (int(getattr(e, "_rgss_z", 0)), ey, cid, 0, 0, 0, 0)
 
 
 class _GraphicsMeta(RubyClassMeta):
@@ -198,8 +198,8 @@ class Graphics(metaclass=_GraphicsMeta):
         map_zoom = get_map_zoom()
         active_scale: float = 1.0
         for element in active_elements:
-            vp = getattr(element, "_viewport", None)
-            if vp is not None and (vp.disposed() or not vp._visible or getattr(vp, "_flash_hide", False)):
+            vp = getattr(element, "_rgss_viewport", None)
+            if vp is not None and (vp.disposed() or not vp._rgss_visible or getattr(vp, "_flash_hide", False)):
                 continue
             if not element.visible():
                 continue
@@ -207,7 +207,7 @@ class Graphics(metaclass=_GraphicsMeta):
             if clip_vp is not active_clip_vp:
                 active_clip_vp = clip_vp
                 if clip_vp is not None:
-                    r = clip_vp._rect
+                    r = clip_vp._rgss_rect
                     sdl2.SDL_RenderSetClipRect(
                         sdlr,
                         sdl2.SDL_Rect(
@@ -225,7 +225,7 @@ class Graphics(metaclass=_GraphicsMeta):
                 if (
                     map_zoom != 1.0
                     and vp is not None
-                    and int(vp._z) == 0
+                    and int(vp._rgss_z) == 0
                     and not isinstance(element, Viewport)
                 )
                 else 1.0
@@ -479,19 +479,19 @@ class Graphics(metaclass=_GraphicsMeta):
             from .renderables import Viewport
 
             active_elements = [
-                e for e in _state._elements if not getattr(e, "_disposed", False)
+                e for e in _state._elements if not getattr(e, "_rgss_disposed", False)
             ]
             active_elements.sort(key=_element_sort_key)
             for element in active_elements:
                 try:
-                    vp = getattr(element, "_viewport", None)
+                    vp = getattr(element, "_rgss_viewport", None)
                     if vp is not None and (
-                        getattr(vp, "_disposed", False)
-                        or not getattr(vp, "_visible", True)
+                        getattr(vp, "_rgss_disposed", False)
+                        or not getattr(vp, "_rgss_visible", True)
                         or getattr(vp, "_flash_hide", False)
                     ):
                         continue
-                    if getattr(element, "_visible", True):
+                    if getattr(element, "_rgss_visible", True):
                         element.render(_state._renderer)
                 except Exception:
                     pass
@@ -561,7 +561,7 @@ class Graphics(metaclass=_GraphicsMeta):
         saved_vps: list[tuple[Any, int, int, int, int]] = []
         for el in _state._elements:
             if isinstance(el, Viewport) and not el.disposed():
-                r = el._rect
+                r = el._rgss_rect
                 saved_vps.append((r, int(r._x), int(r._y), int(r._width), int(r._height)))
                 r._x, r._y, r._width, r._height = 0, 0, w, h
 
@@ -575,8 +575,8 @@ class Graphics(metaclass=_GraphicsMeta):
             active_elements = [e for e in _state._elements if not e.disposed()]
             active_elements.sort(key=_element_sort_key)
             for element in active_elements:
-                vp = getattr(element, "_viewport", None)
-                if vp is not None and (vp.disposed() or not vp._visible or getattr(vp, "_flash_hide", False)):
+                vp = getattr(element, "_rgss_viewport", None)
+                if vp is not None and (vp.disposed() or not vp._rgss_visible or getattr(vp, "_flash_hide", False)):
                     continue
                 if element.visible():
                     element.render(_state._renderer)

@@ -438,19 +438,19 @@ def _render_window_bg_seamless(
     h: int,
 ) -> None:
     """Draw Window background, seamless tiled pattern, and 9-slice frame using isolated linear textures."""
-    skin = win._windowskin
+    skin = win._rgss_windowskin
     parts = _get_hidpi_skin_parts(skin, renderer)
     if parts is None:
         win._render_background(renderer, x, y, w, h)
         return
     bg_t, pat_t, frm_t = parts
     sdlr = renderer.sdlrenderer
-    op = max(0, min(255, int(win._opacity)))
-    back_op = max(0, min(255, (int(win._back_opacity) * op) // 255))
+    op = max(0, min(255, int(win._rgss_opacity)))
+    back_op = max(0, min(255, (int(win._rgss_back_opacity) * op) // 255))
 
     if back_op > 0 and w > 4 and h > 4:
         bx, by, bw, bh = x + 2, y + 2, w - 4, h - 4
-        tone = win._tone
+        tone = win._rgss_tone
         tr = int(tone._red) if tone is not None else 0
         tg = int(tone._green) if tone is not None else 0
         tb = int(tone._blue) if tone is not None else 0
@@ -757,24 +757,24 @@ def _render_window_hidpi(
     clip_logical: Any = None,
 ) -> None:
     """Render a `Window`: smooth display-DPI skin + Sharp-Bilinear icons + @3x vector text."""
-    if not win._visible:
+    if not win._rgss_visible:
         return
-    openness = max(0, min(255, int(win._openness)))
+    openness = max(0, min(255, int(win._rgss_openness)))
     if openness <= 0:
         return
 
-    vp = win._viewport
-    vx = vp._rect.x - vp._ox if vp else 0
-    vy = vp._rect.y - vp._oy if vp else 0
-    wx = int(win._x + vx)
-    wy = int(win._y + vy)
-    ww = int(win._width)
-    wh = int(win._height)
+    vp = win._rgss_viewport
+    vx = vp._rgss_rect.x - vp._rgss_ox if vp else 0
+    vy = vp._rgss_rect.y - vp._rgss_oy if vp else 0
+    wx = int(win._rgss_x + vx)
+    wy = int(win._rgss_y + vy)
+    ww = int(win._rgss_width)
+    wh = int(win._rgss_height)
     if ww <= 0 or wh <= 0:
         return
 
     sdlr = renderer.sdlrenderer
-    skin = win._windowskin
+    skin = win._rgss_windowskin
     skin_tex = skin.get_texture(renderer) if (skin and skin._sdl_surface) else None
     if skin_tex is not None:
         sdl2.SDL_SetTextureScaleMode(skin_tex.tx, sdl2.SDL_ScaleModeLinear)
@@ -795,7 +795,7 @@ def _render_window_hidpi(
 
     # 1. Smooth window background + seamless tiled pattern + 9-slice frame
     _enter_scaled()
-    if skin_tex is not None and win._opacity > 0 and open_h > 0:
+    if skin_tex is not None and win._rgss_opacity > 0 and open_h > 0:
         _render_window_bg_seamless(win, renderer, wx, open_y, ww, open_h)
     _exit_scaled()
 
@@ -803,16 +803,16 @@ def _render_window_hidpi(
         return
 
     # 2. Contents: Sharp-Bilinear pixel-art (icons/gauges/faces) + @3x HiDPI vector text
-    contents = win._contents
-    if contents and not contents.disposed() and win._contents_opacity > 0:
-        c_op = max(0, min(255, int(win._contents_opacity)))
-        pad = int(win._padding)
+    contents = win._rgss_contents
+    if contents and not contents.disposed() and win._rgss_contents_opacity > 0:
+        c_op = max(0, min(255, int(win._rgss_contents_opacity)))
+        pad = int(win._rgss_padding)
         cx = wx + pad
         cy = wy + pad
         cw = max(0, ww - pad * 2)
-        ch = max(0, wh - pad - int(win._padding_bottom))
-        ox = int(win._ox)
-        oy = int(win._oy)
+        ch = max(0, wh - pad - int(win._rgss_padding_bottom))
+        ox = int(win._rgss_ox)
+        oy = int(win._rgss_oy)
         if cw > 0 and ch > 0:
             dx_out = round(vp_x + cx * scale)
             dy_out = round(vp_y + cy * scale)
@@ -869,7 +869,7 @@ def _render_window_hidpi(
 
     # 3. Cursor, scroll arrows, pause indicator
     _enter_scaled()
-    if win._cursor_rect and skin_tex is not None:
+    if win._rgss_cursor_rect and skin_tex is not None:
         win._render_cursor(renderer, wx, wy)
     if skin_tex is not None:
         win._render_arrows_and_pause(renderer, wx, wy, ww, wh)
@@ -886,15 +886,15 @@ def _render_sprite_hidpi_text(
     clip_logical: Any = None,
 ) -> None:
     """Composite a `Sprite`'s `@3x` vector text layer directly at display DPI."""
-    bmp = sprite._bitmap
+    bmp = sprite._rgss_bitmap
     if (
         not bmp
-        or not sprite._visible
+        or not sprite._rgss_visible
         or bmp.disposed()
         or bmp.__dict__.get("_hi_surf") is None
     ):
         return
-    op = max(0, min(255, int(sprite._opacity) if sprite._opacity is not None else 255))
+    op = max(0, min(255, int(sprite._rgss_opacity) if sprite._rgss_opacity is not None else 255))
     if op <= 0:
         return
     hi_tx = _get_hi_tex(bmp, renderer)
@@ -902,10 +902,10 @@ def _render_sprite_hidpi_text(
         return
 
     bw, bh = bmp.width(), bmp.height()
-    sx = int(sprite._src_rect.x)
-    sy = int(sprite._src_rect.y)
-    sw = int(sprite._src_rect.width) if sprite._src_rect.width > 0 else bw
-    sh = int(sprite._src_rect.height) if sprite._src_rect.height > 0 else bh
+    sx = int(sprite._rgss_src_rect.x)
+    sy = int(sprite._rgss_src_rect.y)
+    sw = int(sprite._rgss_src_rect.width) if sprite._rgss_src_rect.width > 0 else bw
+    sh = int(sprite._rgss_src_rect.height) if sprite._rgss_src_rect.height > 0 else bh
     if sx < 0:
         sw += sx
         sx = 0
@@ -919,22 +919,22 @@ def _render_sprite_hidpi_text(
     if sw <= 0 or sh <= 0:
         return
 
-    vp = sprite._viewport
-    vx = vp._rect.x - vp._ox if vp else 0
-    vy = vp._rect.y - vp._oy if vp else 0
-    zx = float(sprite._zoom_x) if sprite._zoom_x is not None else 1.0
-    zy = float(sprite._zoom_y) if sprite._zoom_y is not None else 1.0
+    vp = sprite._rgss_viewport
+    vx = vp._rgss_rect.x - vp._rgss_ox if vp else 0
+    vy = vp._rgss_rect.y - vp._rgss_oy if vp else 0
+    zx = float(sprite._rgss_zoom_x) if sprite._rgss_zoom_x is not None else 1.0
+    zy = float(sprite._rgss_zoom_y) if sprite._rgss_zoom_y is not None else 1.0
     if zx <= 0 or zy <= 0:
         return
 
-    dst_x = vp_x + (sprite._x + vx - sprite._ox * zx) * scale
-    dst_y = vp_y + (sprite._y + vy - sprite._oy * zy) * scale
+    dst_x = vp_x + (sprite._rgss_x + vx - sprite._rgss_ox * zx) * scale
+    dst_y = vp_y + (sprite._rgss_y + vy - sprite._rgss_oy * zy) * scale
     dst_w = max(1.0, sw * zx * scale)
     dst_h = max(1.0, sh * zy * scale)
-    angle = -float(sprite._angle) if sprite._angle else 0.0
-    flip = sdl2.SDL_FLIP_HORIZONTAL if sprite._mirror else sdl2.SDL_FLIP_NONE
+    angle = -float(sprite._rgss_angle) if sprite._rgss_angle else 0.0
+    flip = sdl2.SDL_FLIP_HORIZONTAL if sprite._rgss_mirror else sdl2.SDL_FLIP_NONE
     center = sdl2.SDL_FPoint(
-        float(sprite._ox * zx * scale), float(sprite._oy * zy * scale)
+        float(sprite._rgss_ox * zx * scale), float(sprite._rgss_oy * zy * scale)
     )
 
     sdlr = renderer.sdlrenderer
@@ -996,7 +996,7 @@ def _ensure_fb_tex(sdlr: Any, gw: int, gh: int) -> Any:
 def _clip_rect_for_vp(vp: Any) -> Any:
     if vp is None:
         return None
-    r = vp._rect
+    r = vp._rgss_rect
     return sdl2.SDL_Rect(
         int(r._x), int(r._y), max(0, int(r._width)), max(0, int(r._height))
     )
@@ -1041,8 +1041,8 @@ def render_frame_to_target(
     # Filter to visible elements in visible viewports
     visible_elements: list[Any] = []
     for el in active_elements:
-        vp = getattr(el, "_viewport", None)
-        if vp is not None and (vp.disposed() or not vp._visible or getattr(vp, "_flash_hide", False)):
+        vp = getattr(el, "_rgss_viewport", None)
+        if vp is not None and (vp.disposed() or not vp._rgss_visible or getattr(vp, "_flash_hide", False)):
             continue
         if not el.visible():
             continue
@@ -1072,7 +1072,7 @@ def render_frame_to_target(
     world_hidpi_sprites: list[tuple[Any, Any]] = []
 
     for element in world_els:
-        vp = getattr(element, "_viewport", None)
+        vp = getattr(element, "_rgss_viewport", None)
         clip_vp = None if isinstance(element, Viewport) else vp
         if clip_vp is not active_clip_vp:
             active_clip_vp = clip_vp
@@ -1083,7 +1083,7 @@ def render_frame_to_target(
             if (
                 map_zoom != 1.0
                 and vp is not None
-                and int(vp._z) == 0
+                and int(vp._rgss_z) == 0
                 and not isinstance(element, Viewport)
             )
             else 1.0
@@ -1096,8 +1096,8 @@ def render_frame_to_target(
 
         if (
             isinstance(element, Sprite)
-            and element._bitmap is not None
-            and element._bitmap.__dict__.get("_hi_surf") is not None
+            and element._rgss_bitmap is not None
+            and element._rgss_bitmap.__dict__.get("_hi_surf") is not None
         ):
             world_hidpi_sprites.append((element, _clip_rect_for_vp(clip_vp)))
 
@@ -1125,7 +1125,7 @@ def render_frame_to_target(
 
     # --- Pass 4: Windows & higher-z UI elements in exact RGSS3 z-order ---
     for element in ui_els:
-        vp = getattr(element, "_viewport", None)
+        vp = getattr(element, "_rgss_viewport", None)
         clip_l = None if isinstance(element, Viewport) else _clip_rect_for_vp(vp)
         if isinstance(element, Window):
             _render_window_hidpi(
@@ -1142,8 +1142,8 @@ def render_frame_to_target(
             sdl2.SDL_RenderSetViewport(sdlr, None)
             if (
                 isinstance(element, Sprite)
-                and element._bitmap is not None
-                and element._bitmap.__dict__.get("_hi_surf") is not None
+                and element._rgss_bitmap is not None
+                and element._rgss_bitmap.__dict__.get("_hi_surf") is not None
             ):
                 _render_sprite_hidpi_text(
                     element, _state._renderer, dx, dy, scale, out_tex, clip_l

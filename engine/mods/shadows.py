@@ -82,7 +82,7 @@ def maybe_render_foot_shadow(
     if char is not None:
         if sprite.__dict__.get("_tile_id", 0):
             return
-        if int(sprite.__dict__.get("_bush_depth") or 0) > 0:
+        if int(sprite.__dict__.get("_rgss_bush_depth") or 0) > 0:
             return
         cname = str(getattr(char, "_character_name", "") or "")
         # Skip empty graphics and RGSS3 '!' / '!$' object sprites (doors, chests, billboards, arrows)

@@ -805,6 +805,44 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         self.assertEqual(str(ns["s_ex"]), "bc")
         self.assertEqual(list(ns["a_tail"]), [20, 30, 40])
 
+    def test_renderable_rgss_props_isolated_from_ruby_ivars(self) -> None:
+        from engine.core.renderables import Sprite, Window
+
+        class _TestBack(Sprite):
+            def init_base(self) -> None:
+                self._zoom_x = 1.2
+                self._zoom_y = 1.2
+                self._mirror = True
+                self._x = 100
+
+            def tick(self, cam: float) -> None:
+                self.zoom_x = self._zoom_x * cam
+                self.zoom_y = self._zoom_y * cam
+                self.mirror = False
+                self.x = self._x + 5
+
+        sp = _TestBack()
+        try:
+            sp.init_base()
+            for _ in range(10):
+                sp.tick(0.9)
+            self.assertAlmostEqual(sp._zoom_x, 1.2)
+            self.assertAlmostEqual(sp.zoom_x(), 1.08)
+            self.assertEqual(sp._mirror, True)
+            self.assertEqual(sp.mirror(), False)
+            self.assertEqual(sp._x, 100)
+            self.assertEqual(sp.x(), 105)
+        finally:
+            sp.dispose()
+
+        w = Window(10, 20, 200, 100)
+        try:
+            w._width = 999
+            self.assertEqual(w.width(), 200)
+            self.assertEqual(w._width, 999)
+        finally:
+            w.dispose()
+
     def test_table_out_of_bounds_returns_nil(self) -> None:
         from engine.builtin import Table
 
