@@ -43,6 +43,10 @@ class Viewport:
         self.color = Color(0, 0, 0, 0)
         self.tone = Tone(0, 0, 0, 0)
         self.disposed = False
+        self._flash_color: Color | None = None
+        self._flash_duration: int = 0
+        self._flash_max_duration: int = 1
+        self._flash_hide: bool = False
         _state._elements.append(self)
 
     def __getattr__(self, name: str) -> Any:
@@ -111,10 +115,43 @@ class Viewport:
             cg = max(0, min(255, int(c._green)))
             cb = max(0, min(255, int(c._blue)))
             renderer.fill((rx, ry, rw, rh), sdl2.ext.Color(cr, cg, cb, alpha))
+        # Viewport#flash overlay (decays linearly over flash_duration)
+        if self._flash_duration > 0 and self._flash_color is not None:
+            fc = self._flash_color
+            fa = max(0, min(255, int(fc._alpha * (self._flash_duration / self._flash_max_duration))))
+            if fa > 0:
+                renderer.fill(
+                    (rx, ry, rw, rh),
+                    sdl2.ext.Color(
+                        max(0, min(255, int(fc._red))),
+                        max(0, min(255, int(fc._green))),
+                        max(0, min(255, int(fc._blue))),
+                        fa,
+                    ),
+                )
+
+    def flash(self, color: Color | None, duration: int) -> None:
+        """Ruby ``Viewport#flash(color, duration)`` — begin flashing the viewport.
+
+        If *color* is ``None``, the viewport hides for *duration* frames.
+        """
+        dur = max(0, int(duration))
+        self._flash_duration = dur
+        self._flash_max_duration = max(1, dur)
+        if color is None:
+            self._flash_color = None
+            self._flash_hide = dur > 0
+        else:
+            self._flash_color = Color(color._red, color._green, color._blue, color._alpha)
+            self._flash_hide = False
 
     def update(self) -> None:
-        """Per-frame update — no-op for viewports."""
-        pass
+        """Per-frame update — advances viewport flash timer."""
+        if self._flash_duration > 0:
+            self._flash_duration -= 1
+            if self._flash_duration <= 0:
+                self._flash_color = None
+                self._flash_hide = False
 
     def __call__(self, *a: Any, **k: Any) -> "Viewport":
         """Return self so transpiled ``sprite.viewport()`` works without wrapping."""
@@ -858,6 +895,10 @@ class Sprite(Renderable):
         self.wave_phase = 0.0
         self.bush_depth = 0
         self.bush_opacity = 128
+        self._flash_color: Color | None = None
+        self._flash_duration: int = 0
+        self._flash_max_duration: int = 1
+        self._flash_hide: bool = False
         self._tinted_tex: Any = None
         self._tinted_key: tuple | None = None
 
@@ -879,8 +920,28 @@ class Sprite(Renderable):
             except AttributeError:
                 pass  # src_rect not set yet (during __init__)
 
+    def flash(self, color: Color | None, duration: int) -> None:
+        """Ruby ``Sprite#flash(color, duration)`` — begin flashing the sprite.
+
+        If *color* is ``None``, the sprite disappears for *duration* frames.
+        """
+        dur = max(0, int(duration))
+        self._flash_duration = dur
+        self._flash_max_duration = max(1, dur)
+        if color is None:
+            self._flash_color = None
+            self._flash_hide = dur > 0
+        else:
+            self._flash_color = Color(color._red, color._green, color._blue, color._alpha)
+            self._flash_hide = False
+
     def update(self) -> None:
-        """Per-frame update — advances wave_phase if wave_amp > 0."""
+        """Per-frame update — advances flash timer and wave_phase."""
+        if self._flash_duration > 0:
+            self._flash_duration -= 1
+            if self._flash_duration <= 0:
+                self._flash_color = None
+                self._flash_hide = False
         if self._wave_amp and float(self._wave_amp) != 0:
             self._wave_phase = (float(self._wave_phase) + float(self._wave_speed) / 60.0) % 360.0
 
@@ -1011,7 +1072,7 @@ class Sprite(Renderable):
         """Render the sprite's bitmap (if visible) to the renderer."""
         import math
 
-        if not self._bitmap or not self._visible or self._bitmap.disposed():
+        if not self._bitmap or not self._visible or self._flash_hide or self._bitmap.disposed():
             return
         op = max(0, min(255, int(self._opacity) if self._opacity is not None else 255))
         if op <= 0:
@@ -1050,6 +1111,14 @@ class Sprite(Renderable):
         cg = int(c._green) if c is not None else 0
         cb = int(c._blue) if c is not None else 0
         ca = int(c._alpha) if c is not None else 0
+        if self._flash_duration > 0 and self._flash_color is not None:
+            fc = self._flash_color
+            fa = max(0, min(255, int(fc._alpha * (self._flash_duration / self._flash_max_duration))))
+            if fa > ca:
+                cr = int(fc._red)
+                cg = int(fc._green)
+                cb = int(fc._blue)
+                ca = fa
 
         use_tinted = bool(tr or tg or tb or tgray or ca > 0)
         if use_tinted:

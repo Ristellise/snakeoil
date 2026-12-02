@@ -170,7 +170,7 @@ class Graphics(metaclass=_GraphicsMeta):
         active_scale: float = 1.0
         for element in active_elements:
             vp = getattr(element, "_viewport", None)
-            if vp is not None and (vp.disposed() or not vp._visible):
+            if vp is not None and (vp.disposed() or not vp._visible or getattr(vp, "_flash_hide", False)):
                 continue
             if not element.visible():
                 continue
@@ -463,7 +463,9 @@ class Graphics(metaclass=_GraphicsMeta):
                 try:
                     vp = getattr(element, "_viewport", None)
                     if vp is not None and (
-                        getattr(vp, "_disposed", False) or not getattr(vp, "_visible", True)
+                        getattr(vp, "_disposed", False)
+                        or not getattr(vp, "_visible", True)
+                        or getattr(vp, "_flash_hide", False)
                     ):
                         continue
                     if getattr(element, "_visible", True):
@@ -560,7 +562,7 @@ class Graphics(metaclass=_GraphicsMeta):
             active_elements.sort(key=_sort_key)
             for element in active_elements:
                 vp = getattr(element, "_viewport", None)
-                if vp is not None and (vp.disposed() or not vp._visible):
+                if vp is not None and (vp.disposed() or not vp._visible or getattr(vp, "_flash_hide", False)):
                     continue
                 if element.visible():
                     element.render(_state._renderer)

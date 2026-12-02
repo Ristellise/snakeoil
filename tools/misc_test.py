@@ -1220,6 +1220,37 @@ class RpgPhase2AndFileIO(unittest.TestCase):
             finally:
                 _arch._game_dir = prev_game_dir
 
+        # 13. Sprite#flash and Viewport#flash (color decay + nil hide)
+        from engine.core.renderables import Color as _Color, Sprite as _Sprite, Viewport as _Viewport
+
+        vp = _Viewport(0, 0, 320, 240)
+        sp = _Sprite(vp)
+        try:
+            sp.flash(_Color(255, 0, 0, 200), 3)
+            self.assertEqual(sp._flash_duration, 3)
+            self.assertFalse(sp._flash_hide)
+            sp.update()
+            self.assertEqual(sp._flash_duration, 2)
+            sp.flash(None, 2)
+            self.assertTrue(sp._flash_hide)
+            sp.update()
+            sp.update()
+            self.assertEqual(sp._flash_duration, 0)
+            self.assertFalse(sp._flash_hide)
+
+            vp.flash(_Color(255, 255, 255, 128), 2)
+            self.assertEqual(vp._flash_duration, 2)
+            vp.update()
+            vp.update()
+            self.assertEqual(vp._flash_duration, 0)
+            vp.flash(None, 1)
+            self.assertTrue(vp._flash_hide)
+            vp.update()
+            self.assertFalse(vp._flash_hide)
+        finally:
+            sp.dispose()
+            vp.dispose()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
