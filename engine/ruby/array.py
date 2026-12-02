@@ -251,6 +251,17 @@ class Array(list):
         self.append(item)
         return self
 
+    def __mul__(self, other: Any) -> Any:
+        """Ruby ``Array#*`` — repeat array (int) or join with separator (str)."""
+        from collections import UserString
+
+        if isinstance(other, (str, UserString)):
+            return self.join(other)
+        return Array(list.__mul__(self, int(other)))
+
+    def __rmul__(self, other: Any) -> "Array":
+        return Array(list.__mul__(self, int(other)))
+
     # --- predicates ---
 
     def include(self, item: Any) -> bool:

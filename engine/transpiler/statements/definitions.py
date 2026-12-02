@@ -436,10 +436,12 @@ class _DefinitionStatements:
 
         body_node = node.child_by_field_name("body")
         body: list[ast.stmt] = []
+        param_names = set(local_scope)
         # Add locally-assigned variables so bare identifiers resolve to locals
         # instead of implicit self.method() calls.
         if body_node:
             self._collect_locals(body_node, local_scope)
+        method_locals = local_scope - param_names - {"self", "_"}
         self._current_method_params = [arg.arg for arg in args[1:]]
         self._current_method_name = name
         self._uses_yield = False
@@ -502,6 +504,51 @@ class _DefinitionStatements:
             # Recurses into if/elif/else branches so the last expression in each
             # branch is returned. Skipped for __init__ (Python forbids returning).
             self._implicit_return(body)
+
+        # Ruby parse-time local hoisting: locals assigned conditionally (inside
+        # if/elsif/unless/case/while/rescue) exist as ``nil`` even when the
+        # assigning branch isn't taken. Pre-initialize any local that can be
+        # read before an unconditional top-level assignment so Python never
+        # raises ``UnboundLocalError``.
+        if method_locals:
+            definitely_assigned: set[str] = set(param_names)
+            needs_hoist: list[str] = []
+            seen_hoist: set[str] = set()
+            for stmt in body:
+                if isinstance(stmt, ast.Assign):
+                    for n in ast.walk(stmt.value):
+                        if (
+                            isinstance(n, ast.Name)
+                            and isinstance(n.ctx, ast.Load)
+                            and n.id in method_locals
+                            and n.id not in definitely_assigned
+                            and n.id not in seen_hoist
+                        ):
+                            seen_hoist.add(n.id)
+                            needs_hoist.append(n.id)
+                    for tgt in stmt.targets:
+                        if isinstance(tgt, ast.Name):
+                            definitely_assigned.add(tgt.id)
+                else:
+                    for n in ast.walk(stmt):
+                        if (
+                            isinstance(n, ast.Name)
+                            and isinstance(n.ctx, ast.Load)
+                            and n.id in method_locals
+                            and n.id not in definitely_assigned
+                            and n.id not in seen_hoist
+                        ):
+                            seen_hoist.add(n.id)
+                            needs_hoist.append(n.id)
+            if needs_hoist:
+                hoist_stmts = [
+                    ast.Assign(
+                        targets=[ast.Name(id=v, ctx=ast.Store())],
+                        value=ast.Constant(value=None),
+                    )
+                    for v in needs_hoist
+                ]
+                body = hoist_stmts + body
 
         decorator_list: list[ast.expr] = []
         if is_static:

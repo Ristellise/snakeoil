@@ -1312,6 +1312,30 @@ class RpgPhase2AndFileIO(unittest.TestCase):
             for obj in (w_early, w_in_vp, w_late, s_top, s_bot, vp_info):
                 obj.dispose()
 
+        # 16. Ruby local-variable hoisting across untaken if branches + Array#*
+        out8 = transpile(
+            "class HoistTest\n"
+            "  def run(flag)\n"
+            "    if flag\n"
+            "      members = [1, nil, 2]\n"
+            "    end\n"
+            "    if members\n"
+            "      (members * 2).compact\n"
+            "    else\n"
+            "      ([7] * 3).compact\n"
+            "    end\n"
+            "  end\n"
+            "end\n"
+            "h_false = HoistTest.new.run(false)\n"
+            "h_true = HoistTest.new.run(true)\n"
+            "h_join = [1, 2, 3] * '-'\n"
+        )
+        ns8 = exec_namespace()
+        exec(out8, ns8)
+        self.assertEqual(list(ns8["h_false"]), [7, 7, 7])
+        self.assertEqual(list(ns8["h_true"]), [1, 2, 1, 2])
+        self.assertEqual(str(ns8["h_join"]), "1-2-3")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
