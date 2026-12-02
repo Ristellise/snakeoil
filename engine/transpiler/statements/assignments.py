@@ -246,4 +246,14 @@ class _AssignmentStatements:
             ">>=": ast.RShift,
         }
         op_class = op_map.get(op_text, ast.Add)
+        # Ruby ``obj.prop += rhs`` calls the getter ``obj.prop()`` and passes
+        # the result to the setter ``obj.prop = ...`` (not raw Python AugAssign,
+        # which would try to add to a bound method object).
+        if (
+            isinstance(target, ast.Attribute)
+            and left is not None
+            and left.type == "call"
+        ):
+            read = self.resolve_expression(left, is_lhs=False)
+            return make_assign(target, ast.BinOp(left=read, op=op_class(), right=value))
         return ast.AugAssign(target=target, op=op_class(), value=value)

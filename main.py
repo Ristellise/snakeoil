@@ -218,6 +218,7 @@ def load_scripts(
             with open(filepath, "r", encoding="utf-8") as f:
                 code = f.read()
                 compiled = compile(code, filepath, "exec")
+                shared_namespace["__FILE__"] = ruby.RubyString(filename)
                 exec(compiled, shared_namespace)
         except Exception as e:
             error_count += 1

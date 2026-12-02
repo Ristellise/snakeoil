@@ -177,7 +177,7 @@ def _reopen_class(new_cls: type, base_cls: type) -> type:
                 _reopen_class(v, base_cls.__dict__[k])
                 continue
             try:
-                setattr(base_cls, k, v)
+                type.__setattr__(base_cls, k, v)
             except TypeError:
                 # Immutable C builtin type (e.g. Python's `SyntaxError`) cannot be
                 # mutated in place; return the subclass `new_cls` instead.
@@ -641,6 +641,12 @@ class RubyClassMeta(type):
                 return base
         return RubyObject
 
+    def name(cls) -> Any:
+        """Ruby ``Module#name`` — class/module name as a ``RubyString``."""
+        from .string import RubyString
+
+        return RubyString(cls.__name__.replace("__", "::"))
+
     def untaint(cls) -> type:
         """Ruby ``Object#untaint`` on class/module objects — no-op returning cls."""
         return cls
@@ -650,6 +656,20 @@ class RubyClassMeta(type):
 
     def tainted(cls) -> bool:
         return False
+
+    def __setattr__(cls, name: str, value: Any) -> None:
+        """Invoke class/module Ruby setter ``set_<name>`` (from ``def self.x=``) if present."""
+        if not name.startswith("_") and not isinstance(
+            value, (classmethod, staticmethod, property)
+        ):
+            setter = "set_" + name
+            for klass in cls.__mro__:
+                if setter in klass.__dict__:
+                    method = getattr(cls, setter)
+                    if callable(method):
+                        method(value)
+                        return
+        type.__setattr__(cls, name, value)
 
     def __getattr__(cls, name: str) -> Any:
         """Return ``None`` for unset class/module ivars (``@var``/``@@var``) and remap ``?``/``!``."""

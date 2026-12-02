@@ -131,6 +131,11 @@ def sanitize_name(name: str | None) -> str:
 
     sanitized = name.replace("?", "_is").replace("!", "_bang").replace("::", "__")
 
+    if sanitized and not sanitized.isidentifier():
+        sanitized = "".join(c if (c.isalnum() or c == "_") else "_" for c in sanitized)
+        if not sanitized or sanitized[0].isdigit():
+            sanitized = "_" + sanitized
+
     if sanitized in _PYTHON_KEYWORDS:
         return sanitized + "_"
 

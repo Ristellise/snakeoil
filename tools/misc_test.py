@@ -1343,6 +1343,43 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         self.assertEqual(ruby._to_i("42abc"), 42)
         self.assertEqual(ruby._to_f("3.5x"), 3.5)
 
+        # 18. Game #5 compat: class-setter +=, ($glob ||= {})[:k] = v,
+        #     Array#pack("xN"), class << X constants, Module#name, class-body @ivar
+        out9 = transpile(
+            "module ModAug\n"
+            "  class << self\n"
+            "    STEP = 3\n"
+            "    def cnt\n"
+            "      @cnt = 0 if @cnt == nil\n"
+            "      @cnt\n"
+            "    end\n"
+            "    def cnt=(v)\n"
+            "      @cnt = v\n"
+            "    end\n"
+            "    def bump\n"
+            "      ModAug.cnt += STEP\n"
+            "    end\n"
+            "  end\n"
+            "  unless @init_done\n"
+            "    @init_done = true\n"
+            "  end\n"
+            "end\n"
+            "($test_imp ||= {})[:ok] = true\n"
+            "ModAug.bump\n"
+            "ModAug.bump\n"
+            "cnt_val = ModAug.cnt\n"
+            "mod_name = ModAug.name\n"
+            "imp_ok = $test_imp[:ok]\n"
+            "pad = [].pack('x8')\n"
+        )
+        ns9 = exec_namespace()
+        exec(out9, ns9)
+        self.assertEqual(ns9["cnt_val"], 6)
+        self.assertEqual(str(ns9["mod_name"]), "ModAug")
+        self.assertTrue(ns9["imp_ok"])
+        self.assertEqual(len(ns9["pad"]), 8)
+        self.assertEqual(str(ns9["pad"]), "\x00" * 8)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

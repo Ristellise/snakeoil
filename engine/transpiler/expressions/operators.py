@@ -134,6 +134,19 @@ class _OperatorExpressions:
                 ],
                 keywords=[],
             )
+        if left and left.type == "global_variable":
+            g_node = self._resolve_global_variable(left)
+            if isinstance(g_node, ast.Attribute):
+                return ast.Call(
+                    func=ast.Name(id="_augassign_attr", ctx=ast.Load()),
+                    args=[
+                        ast.Name(id="g", ctx=ast.Load()),
+                        ast.Constant(value=g_node.attr),
+                        ast.Constant(value=py_op),
+                        value,
+                    ],
+                    keywords=[],
+                )
         # Fallback: resolve as regular expression (may not be fully correct)
         return self.resolve_expression(left)
 

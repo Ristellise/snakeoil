@@ -991,6 +991,7 @@ def _ruby_template_to_struct(template: str, data_len: int = 0) -> str:
         "Q": "Q",
         "f": "f",
         "d": "d",
+        "x": "x",
     }
     out = ["<"]
     for m in re.finditer(r"([a-zA-Z])(\d+|\*)?", template):

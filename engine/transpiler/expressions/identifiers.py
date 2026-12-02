@@ -45,7 +45,32 @@ class _IdentifierExpressions:
                 attr=name,
                 ctx=ast.Store() if is_lhs else ast.Load(),
             )
-        return ast.Name(id=name, ctx=ast.Store() if is_lhs else ast.Load())
+        if not is_lhs:
+            default_expr: ast.expr = ast.Constant(value=None)
+            if self.current_class_name:
+                default_expr = ast.Call(
+                    func=ast.Name(id="getattr", ctx=ast.Load()),
+                    args=[
+                        ast.Name(id=f"_base_{self.current_class_name}", ctx=ast.Load()),
+                        ast.Constant(value=name),
+                        ast.Constant(value=None),
+                    ],
+                    keywords=[],
+                )
+            return ast.Call(
+                func=ast.Attribute(
+                    value=ast.Call(
+                        func=ast.Name(id="locals", ctx=ast.Load()),
+                        args=[],
+                        keywords=[],
+                    ),
+                    attr="get",
+                    ctx=ast.Load(),
+                ),
+                args=[ast.Constant(value=name), default_expr],
+                keywords=[],
+            )
+        return ast.Name(id=name, ctx=ast.Store())
 
     def _resolve_class_variable(self, node: Node) -> ast.expr:
         is_lhs = self._rx_lhs

@@ -39,6 +39,13 @@ class _DefinitionStatements:
             self._class_name_stack.append(obj_name)
 
         body_node = node.child_by_field_name("body")
+        if obj_name:
+            this_body = self._collect_class_constants(body_node, obj_name)
+            self._current_body_constants.append(this_body)
+        elif self.current_class_name:
+            this_body = self._collect_class_constants(body_node, self.current_class_name)
+            if self._current_body_constants:
+                self._current_body_constants[-1].update(this_body)
         body: list[ast.stmt] = []
         if body_node:
             res = self.walk(body_node)
@@ -49,6 +56,7 @@ class _DefinitionStatements:
 
         self._context_stack.pop()
         if obj_name:
+            self._current_body_constants.pop()
             self._class_name_stack.pop()
         self.current_class_name = prev_class_name
 
