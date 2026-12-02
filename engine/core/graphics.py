@@ -123,6 +123,10 @@ class Graphics(metaclass=_GraphicsMeta):
         Graphics._height = height
         try:
             _state._window.size = (width, height)
+            if _state._renderer is not None:
+                sdl2.SDL_RenderSetLogicalSize(
+                    _state._renderer.sdlrenderer, int(width), int(height)
+                )
         except Exception:
             pass  # Window not yet created — ignore
 

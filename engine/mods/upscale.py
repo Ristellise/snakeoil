@@ -1028,6 +1028,10 @@ def render_frame_to_target(
     from engine.mods.runtime import get_map_zoom, render_xray_overlay
 
     sdlr = _state._renderer.sdlrenderer
+    # pysdl2's sdl2.ext.Renderer.__init__ sets SDL_RenderSetLogicalSize(w, h)
+    # behind the scenes. Disable it so our physical-pixel Sharp Bilinear +
+    # HiDPI pipeline never gets double-scaled on scenes with no visible Window.
+    sdl2.SDL_RenderSetLogicalSize(sdlr, 0, 0)
     gw, gh = Graphics._width, Graphics._height
     fb_tex = _ensure_fb_tex(sdlr, gw, gh)
 
