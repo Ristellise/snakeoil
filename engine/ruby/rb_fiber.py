@@ -6,35 +6,47 @@ creates a fiber whose block does not run yet; ``fiber.resume(*args)`` switches
 into it; ``Fiber.yield(*args)`` switches back to the parent (the caller of
 ``resume``).
 
-Implementation: one daemon OS thread per fiber + two ``threading.Event``s
-for the baton-pass handoff.  The OS preserves each fiber's call stack, so
-``Fiber.yield`` works at any call depth — the decisive property, since the
-game yields ~5 frames deep behind dynamic ``send("command_#{code}")``
-dispatch.  Zero transpiler changes for the yield mechanism; the baton-pass
-serializes execution to one thread at a time (see race-safety proof in
-``todo/fiber-plan.md``).
+Implementation: one daemon OS thread per *started* fiber + two
+``threading.Event``s for the baton-pass handoff.  The OS preserves each
+fiber's call stack, so ``Fiber.yield`` works at any call depth — the decisive
+property, since the game yields ~5 frames deep behind dynamic
+``send("command_#{code}")`` dispatch.
 
-The 256 live-fiber cap is **engine policy** (leak detection for abandoned
-parked fibers), not a Ruby limit — Ruby has none.
+Key lifecycle guarantees:
+- **Lazy thread creation**: ``Fiber.new`` does not spawn an OS thread until the
+  first ``resume()``.  RGSS3's ``Game_Interpreter#command_117`` calls
+  ``child.setup(...)`` (creating a fiber) and then runs ``child.run`` directly
+  without ever resuming it; lazy creation ensures never-resumed fibers cost
+  zero threads and zero live-cap slots.
+- **Automatic cleanup of abandoned suspended fibers**: the worker thread holds
+  only a detached ``_FiberState`` (no strong reference to the ``Fiber``
+  wrapper).  When an abandoned ``Fiber`` is garbage-collected, a
+  ``weakref.finalize`` hook wakes its parked thread with ``_FiberAbandoned``
+  so it unwinds and exits cleanly.
 """
 
+import gc
 import sys
 import threading
+import weakref
 from typing import Any
 
 from .metaprogramming import RubyObject
 
-#: Engine policy: maximum simultaneous live fibers.  Hitting this always means
-#: a leak (abandoned parked fibers), never legitimate game behavior.
+#: Engine policy: maximum simultaneous live (started) fibers.
 CAP = 256
 
 _live_lock = threading.Lock()
 _live_count = 0
-_current_fiber: "Fiber | None" = None
+_current_state: "_FiberState | None" = None
 
 
 class FiberError(Exception):
     """Ruby ``FiberError`` — raised on fiber misuse (dead/running/root yield)."""
+
+
+class _FiberAbandoned(BaseException):
+    """Internal control-flow signal waking a parked thread whose Fiber was GC'd."""
 
 
 def _pack(args: tuple) -> Any:
@@ -50,50 +62,113 @@ def _pack(args: tuple) -> Any:
     return args
 
 
-class Fiber(RubyObject):
-    """Ruby ``Fiber`` — cooperative coroutine backed by a daemon OS thread."""
+class _FiberState:
+    """Detached runtime state shared between a ``Fiber`` and its OS thread.
+
+    Kept separate from ``Fiber`` so the running thread (anchored in
+    ``threading._active``) never holds a strong reference to ``Fiber`` itself.
+    """
+
+    __slots__ = (
+        "block",
+        "resume_event",
+        "yield_event",
+        "alive",
+        "running",
+        "cancelled",
+        "resume_value",
+        "yield_value",
+        "exception",
+        "thread",
+    )
 
     def __init__(self, block: Any) -> None:
-        self._block = block
-        self._resume_event = threading.Event()
-        self._yield_event = threading.Event()
-        self._alive = True
-        self._running = False
-        self._final_set = False
-        self._resume_value: tuple = ()
-        self._yield_value: tuple = ()
-        self._exception: tuple | None = None
+        self.block = block
+        self.resume_event = threading.Event()
+        self.yield_event = threading.Event()
+        self.alive = True
+        self.running = False
+        self.cancelled = False
+        self.resume_value: tuple = ()
+        self.yield_value: tuple = ()
+        self.exception: tuple | None = None
+        self.thread: threading.Thread | None = None
+
+
+def _cancel_state(state: _FiberState) -> None:
+    """Finalizer callback: wake a parked fiber thread so it exits cleanly."""
+    if state.alive and state.thread is not None:
+        state.cancelled = True
+        state.resume_event.set()
+
+
+def _run_fiber(state: _FiberState) -> None:
+    """Worker thread entry point — run the fiber block until completion or GC."""
+    state.resume_event.wait()
+    state.resume_event.clear()
+    result: Any = None
+    abandoned = False
+    try:
+        if state.cancelled:
+            abandoned = True
+        else:
+            result = state.block(*state.resume_value)
+    except _FiberAbandoned:
+        abandoned = True
+    except BaseException:
+        state.exception = sys.exc_info()
+    finally:
+        state.alive = False
+        state.block = None
+        global _live_count
+        with _live_lock:
+            _live_count -= 1
+        if not abandoned and state.exception is None:
+            state.yield_value = (result,)
+        state.yield_event.set()
+
+
+class Fiber(RubyObject):
+    """Ruby ``Fiber`` — cooperative coroutine backed by a lazy daemon OS thread."""
+
+    def __init__(self, block: Any) -> None:
+        self._state = _FiberState(block)
+        self._thread: threading.Thread | None = None
+        self._finalizer: weakref.finalize | None = None
+
+    def _ensure_started(self) -> None:
+        """Spawn the backing OS thread on first ``resume()``."""
+        state = self._state
+        if state.thread is not None:
+            return
 
         global _live_count
         with _live_lock:
             if _live_count >= CAP:
+                # Reclaim any cyclic garbage / abandoned fibers before failing
+                pass
+            else:
+                _live_count += 1
+                started = True
+        if not locals().get("started"):
+            gc.collect()
+            # Give newly woken abandoned threads a brief moment to decrement
+            for _ in range(20):
+                with _live_lock:
+                    if _live_count < CAP:
+                        _live_count += 1
+                        break
+                threading.Event().wait(0.005)
+            else:
                 raise FiberError(
                     f"live fiber cap exceeded: {_live_count} (engine limit {CAP})"
                 )
-            _live_count += 1
 
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
-
-    # -- thread body --------------------------------------------------------
-
-    def _run(self) -> None:
-        """Fiber thread body — wait for first resume, then run the block."""
-        self._resume_event.wait()
-        self._resume_event.clear()
-        try:
-            result = self._block(*self._resume_value)
-        except BaseException:
-            self._exception = sys.exc_info()
-        finally:
-            self._alive = False
-            global _live_count
-            with _live_lock:
-                _live_count -= 1
-            if self._exception is None:
-                self._yield_value = (result,)
-                self._final_set = True
-            self._yield_event.set()
+        t = threading.Thread(target=_run_fiber, args=(state,), daemon=True)
+        state.thread = t
+        self._thread = t
+        self._finalizer = weakref.finalize(self, _cancel_state, state)
+        t.start()
 
     # -- public API --------------------------------------------------------
 
@@ -104,27 +179,33 @@ class Fiber(RubyObject):
         the ``Fiber.yield`` that paused it (later resumes).  Returns the value
         passed to the next ``Fiber.yield``, or the block's final value.
         """
-        if not self._alive:
+        state = self._state
+        if not state.alive:
             raise FiberError("dead fiber called")
-        if self._running:
+        if state.running:
             raise FiberError("double resume")
 
-        global _current_fiber
-        parent = _current_fiber
-        _current_fiber = self
-        self._running = True
-        self._resume_value = args
-        self._resume_event.set()
-        self._yield_event.wait()
-        self._yield_event.clear()
-        _current_fiber = parent
-        self._running = False
+        self._ensure_started()
 
-        if self._exception is not None:
-            exc = self._exception
-            self._exception = None
+        global _current_state
+        parent = _current_state
+        _current_state = state
+        state.running = True
+        state.resume_value = args
+        state.resume_event.set()
+        state.yield_event.wait()
+        state.yield_event.clear()
+        _current_state = parent
+        state.running = False
+
+        if not state.alive and state.thread is not None:
+            state.thread.join(timeout=0.1)
+
+        if state.exception is not None:
+            exc = state.exception
+            state.exception = None
             raise exc[1].with_traceback(exc[2])
-        return _pack(self._yield_value)
+        return _pack(state.yield_value)
 
     @classmethod
     def yield_(cls, *args: Any) -> Any:
@@ -133,17 +214,19 @@ class Fiber(RubyObject):
         ``args`` become the return value of ``resume`` on the parent.  The next
         ``resume``'s args become the return value of this ``yield``.
         """
-        global _current_fiber
-        f = _current_fiber
-        if f is None:
+        global _current_state
+        state = _current_state
+        if state is None:
             raise FiberError("can't yield from root fiber")
-        f._yield_value = args
-        f._yield_event.set()
-        f._resume_event.wait()
-        f._resume_event.clear()
-        _current_fiber = f
-        return _pack(f._resume_value)
+        state.yield_value = args
+        state.yield_event.set()
+        state.resume_event.wait()
+        state.resume_event.clear()
+        if state.cancelled:
+            raise _FiberAbandoned()
+        _current_state = state
+        return _pack(state.resume_value)
 
     def alive(self) -> bool:
         """``fiber.alive?`` — whether the fiber's block has not yet finished."""
-        return self._alive
+        return self._state.alive

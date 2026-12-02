@@ -205,23 +205,51 @@ class FiberThreadExitTest(unittest.TestCase):
 
 
 class FiberCapTest(unittest.TestCase):
-    """Test 11: live-count cap (with a low mock cap)."""
+    """Test 11: live-count cap (with a low mock cap) and leak prevention."""
 
     def test_cap_raises_fiber_error(self):
-        """Exceeding the live-fiber cap raises FiberError."""
+        """Exceeding the live-fiber cap on started fibers raises FiberError."""
         from engine.ruby import rb_fiber
         original_cap = rb_fiber.CAP
         rb_fiber.CAP = 3
+        fibers = []
         try:
-            fibers = [Fiber(lambda: Fiber.yield_()) for _ in range(3)]
+            for _ in range(3):
+                f = Fiber(lambda: Fiber.yield_())
+                f.resume()  # start and suspend
+                fibers.append(f)
+            f4 = Fiber(lambda: Fiber.yield_())
             with self.assertRaises(FiberError):
-                Fiber(lambda: Fiber.yield_())  # 4th → cap exceeded
+                f4.resume()  # 4th started fiber → cap exceeded
         finally:
-            # Clean up: resume each fiber twice (start → yield → finish)
             for f in fibers:
-                f.resume()  # start block, hits yield
                 f.resume()  # continue past yield, block ends
             rb_fiber.CAP = original_cap
+
+    def test_unresumed_fibers_do_not_spawn_threads(self):
+        """Never-resumed fibers (e.g. Game_Interpreter#command_117) cost zero threads."""
+        from engine.ruby import rb_fiber
+        before = rb_fiber._live_count
+        fibers = [Fiber(lambda: None) for _ in range(500)]
+        self.assertEqual(rb_fiber._live_count, before)
+        self.assertTrue(all(f.alive() for f in fibers))
+
+    def test_abandoned_suspended_fiber_reclaimed_on_gc(self):
+        """Dropping a suspended fiber wakes and exits its backing thread on GC."""
+        import gc
+        import time
+        from engine.ruby import rb_fiber
+        before = rb_fiber._live_count
+        f = Fiber(lambda: Fiber.yield_())
+        f.resume()
+        self.assertEqual(rb_fiber._live_count, before + 1)
+        del f
+        gc.collect()
+        for _ in range(50):
+            if rb_fiber._live_count == before:
+                break
+            time.sleep(0.01)
+        self.assertEqual(rb_fiber._live_count, before)
 
 
 if __name__ == "__main__":

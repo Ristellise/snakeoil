@@ -2267,6 +2267,8 @@ class Window(Renderable):
 
     def dispose(self) -> None:
         """Dispose the window."""
+        if "_fiber" in self.__dict__:
+            self._fiber = None
         super().dispose()
 
     def item_height(self) -> int:
