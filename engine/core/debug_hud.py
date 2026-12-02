@@ -10,11 +10,14 @@ from __future__ import annotations
 
 from collections import deque
 import ctypes
+import os
+import subprocess
 import sys
 import time
 from typing import Any
 
 import sdl2
+import sdl2.sdlttf as sdlttf
 
 _enabled: bool = False
 
@@ -39,90 +42,83 @@ _panel_h: int = 0
 _panel_renderer_id: int = 0
 _panel_tick: int = 0
 
-# Compact 5x7 uppercase/ASCII bitmap font (each glyph: 7 rows of 5-bit masks)
-_FONT_5X7: dict[str, tuple[int, ...]] = {
-    " ": (0, 0, 0, 0, 0, 0, 0),
-    "!": (4, 4, 4, 4, 4, 0, 4),
-    "%": (25, 25, 2, 4, 8, 19, 19),
-    "(": (2, 4, 8, 8, 8, 4, 2),
-    ")": (8, 4, 2, 2, 2, 4, 8),
-    "+": (0, 4, 4, 31, 4, 4, 0),
-    ",": (0, 0, 0, 0, 0, 4, 8),
-    "-": (0, 0, 0, 31, 0, 0, 0),
-    ".": (0, 0, 0, 0, 0, 12, 12),
-    "/": (1, 1, 2, 4, 8, 16, 16),
-    "0": (14, 17, 19, 21, 25, 17, 14),
-    "1": (4, 12, 4, 4, 4, 4, 14),
-    "2": (14, 17, 1, 6, 8, 16, 31),
-    "3": (31, 2, 4, 2, 1, 17, 14),
-    "4": (2, 6, 10, 18, 31, 2, 2),
-    "5": (31, 16, 30, 1, 1, 17, 14),
-    "6": (6, 8, 16, 30, 17, 17, 14),
-    "7": (31, 1, 2, 4, 8, 8, 8),
-    "8": (14, 17, 17, 14, 17, 17, 14),
-    "9": (14, 17, 17, 15, 1, 2, 12),
-    ":": (0, 12, 12, 0, 12, 12, 0),
-    "<": (2, 4, 8, 16, 8, 4, 2),
-    "=": (0, 0, 31, 0, 31, 0, 0),
-    ">": (8, 4, 2, 1, 2, 4, 8),
-    "?": (14, 17, 1, 2, 4, 0, 4),
-    "[": (14, 8, 8, 8, 8, 8, 14),
-    "]": (14, 2, 2, 2, 2, 2, 14),
-    "_": (0, 0, 0, 0, 0, 0, 31),
-    "|": (4, 4, 4, 4, 4, 4, 4),
-    "A": (14, 17, 17, 31, 17, 17, 17),
-    "B": (30, 17, 17, 30, 17, 17, 30),
-    "C": (14, 17, 16, 16, 16, 17, 14),
-    "D": (28, 18, 17, 17, 17, 18, 28),
-    "E": (31, 16, 16, 30, 16, 16, 31),
-    "F": (31, 16, 16, 30, 16, 16, 16),
-    "G": (14, 17, 16, 23, 17, 17, 15),
-    "H": (17, 17, 17, 31, 17, 17, 17),
-    "I": (14, 4, 4, 4, 4, 4, 14),
-    "J": (7, 2, 2, 2, 2, 18, 12),
-    "K": (17, 18, 20, 24, 20, 18, 17),
-    "L": (16, 16, 16, 16, 16, 16, 31),
-    "M": (17, 27, 21, 21, 17, 17, 17),
-    "N": (17, 17, 25, 21, 19, 17, 17),
-    "O": (14, 17, 17, 17, 17, 17, 14),
-    "P": (30, 17, 17, 30, 16, 16, 16),
-    "Q": (14, 17, 17, 17, 21, 18, 13),
-    "R": (30, 17, 17, 30, 20, 18, 17),
-    "S": (15, 16, 16, 14, 1, 1, 30),
-    "T": (31, 4, 4, 4, 4, 4, 4),
-    "U": (17, 17, 17, 17, 17, 17, 14),
-    "V": (17, 17, 17, 17, 17, 10, 4),
-    "W": (17, 17, 17, 21, 21, 27, 17),
-    "X": (17, 17, 10, 4, 10, 17, 17),
-    "Y": (17, 17, 10, 4, 4, 4, 4),
-    "Z": (31, 1, 2, 4, 8, 16, 31),
-    "a": (0, 0, 14, 1, 15, 17, 15),
-    "b": (16, 16, 22, 25, 17, 17, 30),
-    "c": (0, 0, 14, 16, 16, 17, 14),
-    "d": (1, 1, 13, 19, 17, 17, 15),
-    "e": (0, 0, 14, 17, 31, 16, 14),
-    "f": (6, 9, 8, 28, 8, 8, 8),
-    "g": (0, 15, 17, 17, 15, 1, 14),
-    "h": (16, 16, 22, 25, 17, 17, 17),
-    "i": (4, 0, 12, 4, 4, 4, 14),
-    "j": (2, 0, 6, 2, 2, 18, 12),
-    "k": (16, 16, 18, 20, 24, 20, 18),
-    "l": (12, 4, 4, 4, 4, 4, 14),
-    "m": (0, 0, 26, 21, 21, 17, 17),
-    "n": (0, 0, 22, 25, 17, 17, 17),
-    "o": (0, 0, 14, 17, 17, 17, 14),
-    "p": (0, 0, 30, 17, 30, 16, 16),
-    "q": (0, 0, 13, 19, 15, 1, 1),
-    "r": (0, 0, 22, 25, 16, 16, 16),
-    "s": (0, 0, 14, 16, 14, 1, 30),
-    "t": (8, 8, 28, 8, 8, 9, 6),
-    "u": (0, 0, 17, 17, 17, 19, 13),
-    "v": (0, 0, 17, 17, 17, 10, 4),
-    "w": (0, 0, 17, 17, 21, 21, 10),
-    "x": (0, 0, 17, 10, 4, 10, 17),
-    "y": (0, 0, 17, 17, 15, 1, 14),
-    "z": (0, 0, 31, 2, 4, 8, 31),
-}
+# Cached SDL2_ttf monospace font handle keyed by pixel size
+_mono_font_path: str | None = None
+_mono_font_searched: bool = False
+_mono_fonts: dict[int, Any] = {}
+
+
+def _find_monospace_font() -> str | None:
+    """Resolve the system default ``monospace`` font, falling back to the RTP's ``VL-Gothic-Regular.ttf``."""
+    global _mono_font_path, _mono_font_searched
+    if _mono_font_searched:
+        return _mono_font_path
+    _mono_font_searched = True
+
+    # 1. Linux / BSD: ask fontconfig for the user's configured `monospace` family
+    if sys.platform.startswith(("linux", "freebsd")):
+        try:
+            out = subprocess.check_output(
+                ["fc-match", "-f", "%{file}", "monospace"],
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            ).decode("utf-8", "ignore").strip()
+            if out and os.path.isfile(out):
+                _mono_font_path = out
+                return _mono_font_path
+        except Exception:
+            pass
+
+    # 2. Cross-platform standard monospace paths
+    candidates: list[str] = []
+    if sys.platform == "win32":
+        windir = os.environ.get("WINDIR", r"C:\Windows")
+        candidates.extend([
+            os.path.join(windir, "Fonts", "consola.ttf"),
+            os.path.join(windir, "Fonts", "lucon.ttf"),
+            os.path.join(windir, "Fonts", "cour.ttf"),
+        ])
+    elif sys.platform == "darwin":
+        candidates.extend([
+            "/System/Library/Fonts/Menlo.ttc",
+            "/System/Library/Fonts/Monaco.ttf",
+        ])
+    else:
+        candidates.extend([
+            "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+        ])
+
+    # 3. Universal guaranteed fallback: fixed-width VL-Gothic shipped with RPGVXAce RTP
+    from engine.rgss import archive
+
+    rtp_dir = archive.get_rtp_dir()
+    if rtp_dir:
+        candidates.append(os.path.join(rtp_dir, "Fonts", "VL-Gothic-Regular.ttf"))
+    repo_rtp = os.path.join(os.getcwd(), ".rtp", "RPGVXAce", "Fonts", "VL-Gothic-Regular.ttf")
+    candidates.append(repo_rtp)
+
+    for p in candidates:
+        if os.path.isfile(p):
+            _mono_font_path = p
+            return _mono_font_path
+    return None
+
+
+def _get_mono_font(pt_size: int) -> Any:
+    """Return a cached ``TTF_Font*`` for the resolved monospace font at *pt_size*."""
+    if pt_size in _mono_fonts:
+        return _mono_fonts[pt_size]
+    if not sdlttf.TTF_WasInit():
+        sdlttf.TTF_Init()
+    path = _find_monospace_font()
+    if not path:
+        return None
+    f = sdlttf.TTF_OpenFont(path.encode("utf-8"), int(pt_size))
+    if f:
+        _mono_fonts[pt_size] = f
+    return f
 
 
 def is_enabled() -> bool:
@@ -280,90 +276,78 @@ def _collect_lines() -> list[tuple[str, tuple[int, int, int]]]:
 def _rebuild_panel_texture(
     sdlr: Any, lines: list[tuple[str, tuple[int, int, int]]], scale: int
 ) -> None:
-    """Rasterize the F3 text block into a cached ARGB8888 texture."""
+    """Rasterize the F3 text block with SDL2_ttf monospace font into a cached texture."""
     global _panel_tex, _panel_w, _panel_h, _panel_renderer_id
     rid = int(ctypes.cast(sdlr, ctypes.c_void_p).value or 0)
     if _panel_tex is not None:
         sdl2.SDL_DestroyTexture(_panel_tex)
         _panel_tex = None
 
-    max_chars = max((len(t) for t, _ in lines), default=1)
-    pad_x = 8
-    pad_y = 6
-    char_w = 6 * scale
-    line_h = 9 * scale
-    w = max(240, max_chars * char_w + pad_x * 2)
-    h = len(lines) * line_h + pad_y * 2
-
-    surf = sdl2.SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, sdl2.SDL_PIXELFORMAT_ARGB8888)
-    if not surf:
+    pt_size = 14 if scale >= 2 else 11
+    font = _get_mono_font(pt_size)
+    if not font:
         return
+
+    line_surfs: list[tuple[Any, Any]] = []
+    max_w = 0
+    line_h = int(sdlttf.TTF_FontLineSkip(font)) or (pt_size + 3)
+    shadow_col = sdl2.SDL_Color(0, 0, 0, 220)
     try:
-        s = surf.contents
-        pitch = int(s.pitch)
-        buf = bytearray(h * pitch)
-        # Translucent dark charcoal backdrop (BGRA in little-endian ARGB8888)
-        bg = bytes((18, 14, 12, 185))
-        row_bg = bg * w
-        for y in range(h):
-            ro = y * pitch
-            buf[ro : ro + w * 4] = row_bg
+        for text, (r, g_c, b) in lines:
+            raw = text.encode("utf-8")
+            fg_surf = sdlttf.TTF_RenderUTF8_Blended(font, raw, sdl2.SDL_Color(r, g_c, b, 255))
+            sh_surf = sdlttf.TTF_RenderUTF8_Blended(font, raw, shadow_col)
+            if fg_surf:
+                max_w = max(max_w, int(fg_surf.contents.w))
+            line_surfs.append((fg_surf, sh_surf))
 
-        # Draw each glyph with 1px drop shadow
-        for li, (text, (r, g_c, b)) in enumerate(lines):
-            base_y = pad_y + li * line_h
-            for ci, ch in enumerate(text):
-                glyph = _FONT_5X7.get(ch) or _FONT_5X7.get(ch.upper())
-                if glyph is None:
-                    continue
-                base_x = pad_x + ci * char_w
-                for gy, mask in enumerate(glyph):
-                    if not mask:
-                        continue
-                    for gx in range(5):
-                        if not (mask & (1 << (4 - gx))):
-                            continue
-                        px0 = base_x + gx * scale
-                        py0 = base_y + gy * scale
-                        # Drop shadow (+1, +1)
-                        sy0 = py0 + 1
-                        sx0 = px0 + 1
-                        for dy in range(scale):
-                            yy = sy0 + dy
-                            if 0 <= yy < h:
-                                ro = yy * pitch
-                                for dx in range(scale):
-                                    xx = sx0 + dx
-                                    if 0 <= xx < w:
-                                        o = ro + xx * 4
-                                        buf[o] = 0
-                                        buf[o + 1] = 0
-                                        buf[o + 2] = 0
-                                        buf[o + 3] = 230
-                        # Foreground pixel
-                        for dy in range(scale):
-                            yy = py0 + dy
-                            if 0 <= yy < h:
-                                ro = yy * pitch
-                                for dx in range(scale):
-                                    xx = px0 + dx
-                                    if 0 <= xx < w:
-                                        o = ro + xx * 4
-                                        buf[o] = b
-                                        buf[o + 1] = g_c
-                                        buf[o + 2] = r
-                                        buf[o + 3] = 255
+        pad_x = 8 * scale
+        pad_y = 6 * scale
+        w = max(240, max_w + pad_x * 2 + 2)
+        h = len(lines) * line_h + pad_y * 2
 
-        ctypes.memmove(s.pixels, bytes(buf), len(buf))
-        tex = sdl2.SDL_CreateTextureFromSurface(sdlr, surf)
-        if tex:
-            sdl2.SDL_SetTextureBlendMode(tex, sdl2.SDL_BLENDMODE_BLEND)
-            _panel_tex = tex
-            _panel_w = w
-            _panel_h = h
-            _panel_renderer_id = rid
+        panel = sdl2.SDL_CreateRGBSurfaceWithFormat(
+            0, w, h, 32, sdl2.SDL_PIXELFORMAT_ARGB8888
+        )
+        if not panel:
+            return
+        try:
+            bg_px = sdl2.SDL_MapRGBA(panel.contents.format, 12, 14, 18, 185)
+            sdl2.SDL_FillRect(panel, None, bg_px)
+            for idx, (fg_surf, sh_surf) in enumerate(line_surfs):
+                y = pad_y + idx * line_h
+                if sh_surf:
+                    sdl2.SDL_SetSurfaceBlendMode(sh_surf, sdl2.SDL_BLENDMODE_BLEND)
+                    sdl2.SDL_BlitSurface(
+                        sh_surf,
+                        None,
+                        panel,
+                        sdl2.SDL_Rect(pad_x + 1, y + 1, sh_surf.contents.w, sh_surf.contents.h),
+                    )
+                if fg_surf:
+                    sdl2.SDL_SetSurfaceBlendMode(fg_surf, sdl2.SDL_BLENDMODE_BLEND)
+                    sdl2.SDL_BlitSurface(
+                        fg_surf,
+                        None,
+                        panel,
+                        sdl2.SDL_Rect(pad_x, y, fg_surf.contents.w, fg_surf.contents.h),
+                    )
+
+            tex = sdl2.SDL_CreateTextureFromSurface(sdlr, panel)
+            if tex:
+                sdl2.SDL_SetTextureBlendMode(tex, sdl2.SDL_BLENDMODE_BLEND)
+                _panel_tex = tex
+                _panel_w = w
+                _panel_h = h
+                _panel_renderer_id = rid
+        finally:
+            sdl2.SDL_FreeSurface(panel)
     finally:
-        sdl2.SDL_FreeSurface(surf)
+        for fg_surf, sh_surf in line_surfs:
+            if fg_surf:
+                sdl2.SDL_FreeSurface(fg_surf)
+            if sh_surf:
+                sdl2.SDL_FreeSurface(sh_surf)
 
 
 def end_render_and_draw(sdlr: Any) -> None:
