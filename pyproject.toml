@@ -23,9 +23,9 @@ environments = [
 
 [tool.uv.sources]
 urusai = [
-    { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.0/urusai-0.1.0-py3-none-linux_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" },
-    { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.0/urusai-0.1.0-py3-none-win_amd64.whl", marker = "sys_platform == 'win32' and platform_machine == 'AMD64'" },
-    { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.0/urusai-0.1.0-py3-none-macosx_26_0_arm64.whl", marker = "sys_platform == 'darwin' and platform_machine == 'arm64'" },
+    { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.1/urusai-0.1.1-py3-none-linux_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" },
+    { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.1/urusai-0.1.1-py3-none-win_amd64.whl", marker = "sys_platform == 'win32' and platform_machine == 'AMD64'" },
+    { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.1/urusai-0.1.1-py3-none-macosx_26_0_arm64.whl", marker = "sys_platform == 'darwin' and platform_machine == 'arm64'" },
 ]
 
 [project.scripts]

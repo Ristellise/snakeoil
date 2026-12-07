@@ -64,9 +64,9 @@ dependencies = [
     { name = "rubymarshal" },
     { name = "tree-sitter" },
     { name = "tree-sitter-ruby" },
-    { name = "urusai", version = "0.1.0", source = { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.0/urusai-0.1.0-py3-none-linux_x86_64.whl" }, marker = "sys_platform == 'linux'" },
-    { name = "urusai", version = "0.1.0", source = { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.0/urusai-0.1.0-py3-none-macosx_26_0_arm64.whl" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
-    { name = "urusai", version = "0.1.0", source = { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.0/urusai-0.1.0-py3-none-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
+    { name = "urusai", version = "0.1.1", source = { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.1/urusai-0.1.1-py3-none-linux_x86_64.whl" }, marker = "sys_platform == 'linux'" },
+    { name = "urusai", version = "0.1.1", source = { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.1/urusai-0.1.1-py3-none-macosx_26_0_arm64.whl" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "urusai", version = "0.1.1", source = { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.1/urusai-0.1.1-py3-none-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
 ]
 
 [package.dev-dependencies]
@@ -82,9 +82,9 @@ requires-dist = [
     { name = "tree-sitter", specifier = ">=0.25.2" },
     { name = "tree-sitter-ruby", specifier = ">=0.23.1" },
     { name = "urusai", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine != 'x86_64' and sys_platform == 'linux') or (platform_machine != 'AMD64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32')" },
-    { name = "urusai", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", url = "https://github.com/Ristellise/urusai/releases/download/v0.1.0/urusai-0.1.0-py3-none-macosx_26_0_arm64.whl" },
-    { name = "urusai", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/Ristellise/urusai/releases/download/v0.1.0/urusai-0.1.0-py3-none-linux_x86_64.whl" },
-    { name = "urusai", marker = "platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/Ristellise/urusai/releases/download/v0.1.0/urusai-0.1.0-py3-none-win_amd64.whl" },
+    { name = "urusai", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", url = "https://github.com/Ristellise/urusai/releases/download/v0.1.1/urusai-0.1.1-py3-none-macosx_26_0_arm64.whl" },
+    { name = "urusai", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/Ristellise/urusai/releases/download/v0.1.1/urusai-0.1.1-py3-none-linux_x86_64.whl" },
+    { name = "urusai", marker = "platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/Ristellise/urusai/releases/download/v0.1.1/urusai-0.1.1-py3-none-win_amd64.whl" },
 ]
 
 [package.metadata.requires-dev]
@@ -116,33 +116,33 @@ wheels = [
 
 [[package]]
 name = "urusai"
-version = "0.1.0"
-source = { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.0/urusai-0.1.0-py3-none-linux_x86_64.whl" }
+version = "0.1.1"
+source = { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.1/urusai-0.1.1-py3-none-linux_x86_64.whl" }
 resolution-markers = [
     "platform_machine == 'x86_64' and sys_platform == 'linux'",
 ]
 wheels = [
-    { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.0/urusai-0.1.0-py3-none-linux_x86_64.whl", hash = "sha256:9f5e6ea0feb718b3e60b7cc0c1d481e4290804b8dfa0a6b0d2344aaa05714707" },
+    { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.1/urusai-0.1.1-py3-none-linux_x86_64.whl", hash = "sha256:1cde6e5a4497dc3f5bce562b490e4b4850a1e88690eee4806fbb488a80a98410" },
 ]
 
 [[package]]
 name = "urusai"
-version = "0.1.0"
-source = { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.0/urusai-0.1.0-py3-none-macosx_26_0_arm64.whl" }
+version = "0.1.1"
+source = { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.1/urusai-0.1.1-py3-none-macosx_26_0_arm64.whl" }
 resolution-markers = [
     "platform_machine == 'arm64' and sys_platform == 'darwin'",
 ]
 wheels = [
-    { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.0/urusai-0.1.0-py3-none-macosx_26_0_arm64.whl", hash = "sha256:478b426289a997022a3572bcab7e665b2a892d969c0d689242b4090e15a6cbe4" },
+    { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.1/urusai-0.1.1-py3-none-macosx_26_0_arm64.whl", hash = "sha256:b374df9aa4a90f6f3b41aa7a3bc6131c29817dcb43bbfb29c9ff10027c8627d2" },
 ]
 
 [[package]]
 name = "urusai"
-version = "0.1.0"
-source = { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.0/urusai-0.1.0-py3-none-win_amd64.whl" }
+version = "0.1.1"
+source = { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.1/urusai-0.1.1-py3-none-win_amd64.whl" }
 resolution-markers = [
     "platform_machine == 'AMD64' and sys_platform == 'win32'",
 ]
 wheels = [
-    { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.0/urusai-0.1.0-py3-none-win_amd64.whl", hash = "sha256:3d6134b4833a32b12458fcd66099a1e2a5ba045240e4bf1026d0045cf1826eaf" },
+    { url = "https://github.com/Ristellise/urusai/releases/download/v0.1.1/urusai-0.1.1-py3-none-win_amd64.whl", hash = "sha256:6a5609ea9ed3ce5571de29f6ae00ae0a799d27d3afa9612c764bcc00228243a4" },
 ]
