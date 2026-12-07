@@ -8,8 +8,8 @@ through ``_RGSS.<name>``.
 Importing ``engine.core`` has **zero** window/SDL side effects; call
 ``Graphics.init()`` (or ``Graphics.ensure_init()``) when launching a game."""
 
-from ..builtin import Color, Rect, Tone
-from .base_classes import Scene_Base, Sprite_Base, Table, Window_Base
+from ..builtin import Color, Rect, Table, Tone
+from .base_classes import Scene_Base, Sprite_Base, Window_Base
 from .block_iter import (
     BreakFromBlock,
     NextFromBlock,

@@ -119,37 +119,3 @@ class Window_Base(Window):
     def close(self) -> None:
         """Set openness to fully closed (0)."""
         self.openness = 0
-
-
-class Table:
-    """A 1D/2D/3D integer data table (RGSS Table).
-
-    Data is stored flat in row-major (x, y, z) order. Supports both
-    single-index and tuple-index access: ``t[x]``, ``t[x, y]``, ``t[x, y, z]``.
-    """
-
-    xsize: int
-    ysize: int
-    zsize: int
-    _data: list[int]
-
-    def __init__(self, x: int, y: int = 1, z: int = 1) -> None:
-        self.xsize = x
-        self.ysize = y
-        self.zsize = z
-        self._data = [0] * (x * y * z)
-
-    def _flat_index(self, idx: int | tuple) -> int:
-        """Compute the flat array index for a scalar or (x, y, z) tuple."""
-        if isinstance(idx, tuple):
-            x = idx[0]
-            y = idx[1] if len(idx) > 1 else 0
-            z = idx[2] if len(idx) > 2 else 0
-            return x + y * self.xsize + z * self.xsize * self.ysize
-        return idx
-
-    def __getitem__(self, idx: int | tuple) -> int:
-        return self._data[self._flat_index(idx)]
-
-    def __setitem__(self, idx: int | tuple, val: int) -> None:
-        self._data[self._flat_index(idx)] = val
