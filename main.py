@@ -11,199 +11,18 @@ def load_scripts(
     render_map_spec: tuple[int, str] | None = None,
     teleport_spec: tuple[int, int, int, int] | None = None,
 ):
-    import engine.builtin as builtin
     import engine.core as core
     import engine.crash_log as crash_log
     import engine.rgss as rgss
     import engine.ruby as ruby
-    from engine.win32 import Win32API
+    from engine.core import _state as _core_state
+    from engine.runtime import build_script_namespace
 
     if not os.path.exists(scripts_dir):
         print(f"Directory {scripts_dir} not found.")
         return
 
-    # Unified shared namespace
-    shared_namespace = {
-        "_RGSS": core,
-        "Win32API": Win32API,
-        # --- Python stdlib modules used by transpiled code ---
-        "re": __import__("re"),
-        # --- RGSS engine classes (as globals so scripts can reopen them) ---
-        "Bitmap": core.Bitmap,
-        "Sprite": core.Sprite,
-        "Viewport": core.Viewport,
-        "Window": core.Window,
-        "Plane": core.Plane,
-        "Tilemap": core.Tilemap,
-        "Graphics": core.Graphics,
-        "Input": core.Input,
-        "Font": core.Font,
-        # --- Ruby stdlib (engine.ruby) ---
-        "g": ruby.g,
-        "Hash": ruby.Hash,
-        "Array": ruby.Array,
-        "RubyString": ruby.RubyString,
-        "Time": ruby.Time,
-        "Marshal": ruby.Marshal,
-        "Math": ruby.Math,
-        "GC": ruby.GC,
-        "Zlib": ruby.Zlib,
-        "Fiber": ruby.Fiber,
-        "FiberError": ruby.FiberError,
-        "StandardError": ruby.StandardError,
-        "RGSSError": ruby.RGSSError,
-        "RGSSReset": ruby.RGSSReset,
-        "ArgumentError": ruby.ArgumentError,
-        "RangeError": ruby.RangeError,
-        "FloatDomainError": ruby.FloatDomainError,
-        "NoMethodError": ruby.NoMethodError,
-        "RegexpError": ruby.RegexpError,
-        "SystemCallError": ruby.SystemCallError,
-        "SystemStackError": ruby.SystemStackError,
-        "LocalJumpError": ruby.LocalJumpError,
-        "NoMemoryError": ruby.NoMemoryError,
-        "ScriptError": ruby.ScriptError,
-        "TypeError": ruby.TypeError,
-        "RuntimeError": ruby.RuntimeError,
-        "ZeroDivisionError": ruby.ZeroDivisionError,
-        "NotImplementedError": ruby.NotImplementedError,
-        "IndexError": ruby.IndexError,
-        "IOError": ruby.IOError,
-        "EOFError": ruby.EOFError,
-        "NameError": ruby.NameError,
-        "SyntaxError": ruby.SyntaxError,
-        "SystemExit": ruby.SystemExit,
-        "Errno": ruby.Errno,
-        "TOPLEVEL_BINDING": ruby.TOPLEVEL_BINDING,
-        "Class": type,
-        "Module": type,
-        "RE_MATCH": ruby.RE_MATCH,
-        "raise_": ruby.raise_,
-        "p": ruby.p,
-        "puts": ruby.puts,
-        "proc": ruby.proc,
-        "caller": ruby.caller,
-        "sprintf": ruby.sprintf,
-        "loop": ruby.loop,
-        "_rescue": ruby._rescue,
-        "_next_block": ruby._next_block,
-        "_break_block": ruby._break_block,
-        "_aget": ruby._aget,
-        "_aset": ruby._aset,
-        "_ruby_slice": ruby._ruby_slice,
-        "_ruby_truthy": ruby._ruby_truthy,
-        "_cmp": ruby._cmp,
-        "_ruby_div": ruby._ruby_div,
-        "_to_i": ruby._to_i,
-        "_to_f": ruby._to_f,
-        "_to_s": ruby._to_s,
-        "_next": ruby._next,
-        "_ceil": ruby._ceil,
-        "_floor": ruby._floor,
-        "_round": ruby._round,
-        "_truncate": ruby._truncate,
-        "_even": ruby._even,
-        "_odd": ruby._odd,
-        "_pred": ruby._pred,
-        "_chr": ruby._chr,
-        "_gcd": ruby._gcd,
-        "_digits": ruby._digits,
-        "_divmod": ruby._divmod,
-        "_pow": ruby._pow,
-        "_finite": ruby._finite,
-        "_nan": ruby._nan,
-        "_step": ruby._step,
-        "_to_a": ruby._to_a,
-        "_const_get": ruby._const_get,
-        "eval": ruby.ruby_eval,
-        "_defined": ruby._defined,
-        "_re_compile": ruby._re_compile,
-        "_augassign_attr": ruby._augassign_attr,
-        "_register_scoped": ruby._register_scoped,
-        "_self_ref": ruby._self_ref,
-        "rand": ruby.rand,
-        "srand": ruby.srand,
-        "_instance_methods": ruby._instance_methods,
-        "attr_reader": ruby.attr_reader,
-        "attr_writer": ruby.attr_writer,
-        "attr_accessor": ruby.attr_accessor,
-        "attr": ruby.attr,
-        "include": ruby.include,
-        "extend": ruby.extend,
-        "module_function": ruby.module_function,
-        "alias_method": ruby.alias_method,
-        "remove_method": ruby.remove_method,
-        "undef_method": ruby.undef_method,
-        "private": ruby.private,
-        "private_class_method": ruby.private_class_method,
-        "public_class_method": ruby.public_class_method,
-        "protected": ruby.protected,
-        "public": ruby.public,
-        "_classmethod": ruby._classmethod,
-        "_DeferredSelfNew": ruby._DeferredSelfNew,
-        "_reopen_class": ruby._reopen_class,
-        "RUBY_PLATFORM": ruby.RUBY_PLATFORM,
-        "RUBY_VERSION": ruby.RUBY_VERSION,
-        "RUBY_ENGINE": ruby.RUBY_ENGINE,
-        "RUBY_RELEASE_DATE": ruby.RUBY_RELEASE_DATE,
-        "RUBY_PATCHLEVEL": ruby.RUBY_PATCHLEVEL,
-        "Enumerable": ruby.Enumerable,
-        "Comparable": ruby.Comparable,
-        "Kernel": ruby.Kernel,
-        "Singleton": ruby.Singleton,
-        "BasicObject": ruby.RubyObject,
-        "RubyObject": ruby.RubyObject,
-        # --- Ruby built-in class names (for is_a?/kind_of?/instance_of? checks) ---
-        "String": ruby.String,
-        "Integer": ruby.Integer,
-        "Float": ruby.Float,
-        "Numeric": ruby.Numeric,
-        "Object": ruby.Object,
-        "NilClass": ruby.NilClass,
-        "TrueClass": ruby.TrueClass,
-        "FalseClass": ruby.FalseClass,
-        "Symbol": ruby.Symbol,
-        "Proc": ruby.Proc,
-        "Range": ruby.Range,
-        "Regexp": ruby.Regexp,
-        "Struct": ruby.Struct,
-        "instance_eval": ruby.instance_eval,
-        "class_eval": ruby.class_eval,
-        "module_eval": ruby.module_eval,
-        "define_method": ruby.define_method,
-        # --- RGSS engine (engine.rgss) ---
-        "load_data": rgss.load_data,
-        "save_data": rgss.save_data,
-        "msgbox": rgss.msgbox,
-        "msgbox_p": rgss.msgbox_p,
-        "rgss_main": rgss.rgss_main,
-        "rgss_stop": rgss.rgss_stop,
-        "Sound": rgss.Sound,
-        "Audio": rgss.Audio,
-        "Thread": rgss.Thread,
-        "File": rgss.File,
-        "FileTest": rgss.FileTest,
-        "Dir": rgss.Dir,
-        "RPG": rgss.RPG,
-        # --- Core iterators & block control ---
-        "each": core.each,
-        "times": core.times,
-        "upto": core.upto,
-        "downto": core.downto,
-        "BreakFromBlock": core.BreakFromBlock,
-        "NextFromBlock": core.NextFromBlock,
-        "ReturnFromBlock": core.ReturnFromBlock,
-        # --- Builtins (Rect, Color, Tone, Table) ---
-        **builtin.__dict__,
-    }
-
-    # Inject RPG data-class flat names (RPG__BaseItem, RPG__Weapon, ...) so
-    # scripts that reopen ``RPG::Foo < RPG::Bar`` resolve the correct
-    # superclass via ``globals().get('RPG__Bar', ...)``.
-    from engine.rgss import rpg as _rpg_data
-    shared_namespace.update(_rpg_data.FLAT_NAMES)
-    from engine.core import _state as _core_state
-
+    shared_namespace = build_script_namespace(include_rgss=True)
     _core_state._shared_ns = shared_namespace
 
     # Sort files to ensure predictable execution order
@@ -634,9 +453,11 @@ def main():
         print(f"[SnakeOil] Scripts ready at: {scripts_dir}")
         return
 
-    import engine.core  # noqa: F401 — opens SDL2 window & renderer
     import engine.crash_log as crash_log
+    from engine.core.graphics import Graphics
     from engine.debug_stub import reset_log as reset_stub_log
+
+    Graphics.ensure_init()
 
     print("SnakeOil Engine Starting...")
     crash_log.start_log()

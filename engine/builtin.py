@@ -8,40 +8,6 @@ from __future__ import annotations
 
 from typing import Any, overload
 
-_callable_class_cache: dict[type, type] = {}
-
-
-def _make_callable(value: Any) -> Any:
-    """Wrap a non-callable value so ``value()`` returns *value*.
-
-    Wrapper class is cached per type (see ``engine.core.font._make_callable``).
-    """
-    if callable(value):
-        return value
-    if value is None:
-        return lambda *a, **k: None
-    if isinstance(value, bool):
-        return lambda *a, _v=value, **k: _v
-    base = type(value)
-    cls = _callable_class_cache.get(base)
-    if cls is None:
-        try:
-            cls = type(
-                "_C",
-                (base,),
-                {
-                    "__call__": lambda self, *a, _b=base, **k: _b(self),
-                    "__reduce__": lambda self, _b=base: (_b, (_b(self),)),
-                },
-            )
-            _callable_class_cache[base] = cls
-        except (TypeError, ValueError):
-            return lambda *a, _v=value, **k: _v
-    try:
-        return cls(value)
-    except (TypeError, ValueError):
-        return lambda *a, _v=value, **k: _v
-
 
 class _AttrMixin:
     """Mixin providing the ``__getattr__``/``__setattr__`` pattern.
@@ -66,6 +32,8 @@ class _AttrMixin:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
             raise AttributeError(name)
+        from engine.ruby.callable_value import _make_callable
+
         try:
             return _make_callable(object.__getattribute__(self, "_" + name))
         except AttributeError:

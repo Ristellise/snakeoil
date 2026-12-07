@@ -5,8 +5,8 @@ Re-exports all engine classes so ``engine.core`` behaves as a single module.
 Sprite/Bitmap/Graphics/Input/Viewport/Window/Plane/Color/Tone/Rect/Table
 through ``_RGSS.<name>``.
 
-Import side effects (matching the original core.py): initializes SDL2 (in
-``_state``) and creates the game window (``Graphics.init()``)."""
+Importing ``engine.core`` has **zero** window/SDL side effects; call
+``Graphics.init()`` (or ``Graphics.ensure_init()``) when launching a game."""
 
 from ..builtin import Color, Rect, Tone
 from .base_classes import Scene_Base, Sprite_Base, Table, Window_Base
@@ -24,33 +24,29 @@ from .graphics import Graphics
 from .input import Input
 from .renderables import Bitmap, Plane, Renderable, Sprite, Tilemap, Viewport, Window
 
-# Initialize the window immediately on import. (_state's sdl2.ext.init() runs
-# when graphics/renderables are imported above; this creates the SDL window.)
-Graphics.init()
-
 __all__ = [
+    "Bitmap",
+    "BreakFromBlock",
+    "Color",
+    "Font",
     "Graphics",
     "Input",
-    "Font",
-    "Viewport",
-    "Bitmap",
-    "Renderable",
-    "Sprite",
-    "Plane",
-    "Tilemap",
-    "Window",
-    "Scene_Base",
-    "Sprite_Base",
-    "Window_Base",
-    "Table",
-    "Rect",
-    "Color",
-    "Tone",
-    "BreakFromBlock",
     "NextFromBlock",
+    "Plane",
+    "Rect",
+    "Renderable",
     "ReturnFromBlock",
+    "Scene_Base",
+    "Sprite",
+    "Sprite_Base",
+    "Table",
+    "Tilemap",
+    "Tone",
+    "Viewport",
+    "Window",
+    "Window_Base",
+    "downto",
     "each",
     "times",
     "upto",
-    "downto",
 ]

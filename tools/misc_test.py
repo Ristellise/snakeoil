@@ -32,100 +32,11 @@ def transpile(src: str) -> str:
 
 def exec_namespace() -> dict:
     """Minimal namespace for executing transpiled snippets (no SDL/game)."""
-    import types as _types
+    from engine.runtime import build_script_namespace
 
-    from engine.core import block_iter
-
-    _RGSS = _types.SimpleNamespace(
-        each=block_iter.each,
-        times=block_iter.times,
-        upto=block_iter.upto,
-        downto=block_iter.downto,
-    )
-    return {
-        "_RGSS": _RGSS,
-        "RubyString": ruby.RubyString,
-        "Array": ruby.Array,
-        "Hash": ruby.Hash,
-        "String": ruby.String,
-        "Integer": ruby.Integer,
-        "Float": ruby.Float,
-        "Numeric": ruby.Numeric,
-        "RubyObject": ruby.RubyObject,
-        "Object": ruby.Object,
-        "NilClass": ruby.NilClass,
-        "Proc": ruby.Proc,
-        "Range": ruby.Range,
-        "Regexp": ruby.Regexp,
-        "Struct": ruby.Struct,
-        "Time": ruby.Time,
-        "Zlib": ruby.Zlib,
-        "StandardError": ruby.StandardError,
-        "RGSSError": ruby.RGSSError,
-        "RGSSReset": ruby.RGSSReset,
-        "raise_": ruby.raise_,
-        "g": ruby.g,
-        "rand": ruby.rand,
-        "srand": ruby.srand,
-        "loop": ruby.loop,
-        "each": block_iter.each,
-        "times": block_iter.times,
-        "upto": block_iter.upto,
-        "downto": block_iter.downto,
-        "BreakFromBlock": block_iter.BreakFromBlock,
-        "NextFromBlock": block_iter.NextFromBlock,
-        "ReturnFromBlock": block_iter.ReturnFromBlock,
-        "_next_block": ruby._next_block,
-        "_break_block": ruby._break_block,
-        "_rescue": ruby._rescue,
-        "_aget": ruby._aget,
-        "_aset": ruby._aset,
-        "_ruby_slice": ruby._ruby_slice,
-        "_augassign_attr": ruby._augassign_attr,
-        "_register_scoped": ruby._register_scoped,
-        "_self_ref": ruby._self_ref,
-        "_classmethod": ruby._classmethod,
-        "_reopen_class": ruby._reopen_class,
-        "Enumerable": ruby.Enumerable,
-        "Comparable": ruby.Comparable,
-        "attr": ruby.attr,
-        "attr_reader": ruby.attr_reader,
-        "attr_writer": ruby.attr_writer,
-        "attr_accessor": ruby.attr_accessor,
-        "include": ruby.include,
-        "extend": ruby.extend,
-        "instance_eval": ruby.instance_eval,
-        "class_eval": ruby.class_eval,
-        "module_eval": ruby.module_eval,
-        "RE_MATCH": ruby.RE_MATCH,
-        "_ruby_truthy": ruby._ruby_truthy,
-        "_re_compile": ruby._re_compile,
-        "_cmp": ruby._cmp,
-        "_ruby_div": ruby._ruby_div,
-        "_to_i": ruby._to_i,
-        "_to_f": ruby._to_f,
-        "_to_s": ruby._to_s,
-        "_to_a": ruby._to_a,
-        "_next": ruby._next,
-        "_pred": ruby._pred,
-        "_ceil": ruby._ceil,
-        "_floor": ruby._floor,
-        "_round": ruby._round,
-        "_truncate": ruby._truncate,
-        "_even": ruby._even,
-        "_odd": ruby._odd,
-        "_chr": ruby._chr,
-        "_gcd": ruby._gcd,
-        "_digits": ruby._digits,
-        "_divmod": ruby._divmod,
-        "_pow": ruby._pow,
-        "_finite": ruby._finite,
-        "_nan": ruby._nan,
-        "_step": ruby._step,
-        "_const_get": ruby._const_get,
-        "__name__": "misc_test",
-    }
-
+    ns = build_script_namespace(include_rgss=False)
+    ns["__name__"] = "misc_test"
+    return ns
 
 class BeginUntilWithCaseBody(unittest.TestCase):
     """``begin ... case ... end until cond`` must keep its body.
@@ -1245,8 +1156,9 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         import tarfile
         import tempfile
 
-        from engine.rgss.functions import _make_callable, load_crash_state
+        from engine.rgss.functions import load_crash_state
         from engine.ruby import Marshal, g
+        from engine.ruby.callable_value import _make_callable
 
         c_int = _make_callable(42)
         c_str = _make_callable(ruby.RubyString("hero"))
@@ -1513,7 +1425,7 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         self.assertEqual([str(x) for x in ns10["found"]], ["a1", "b2"])
         self.assertEqual(ns10["idx"], 1)
         self.assertTrue(ns10["child_ok"])
-        from engine.rgss.functions import _CallableBool
+        from engine.ruby.callable_value import _CallableBool
 
         self.assertTrue(_CallableBool(True) ^ False)
         self.assertFalse(_CallableBool(True) ^ True)

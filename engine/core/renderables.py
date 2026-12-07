@@ -14,10 +14,12 @@ import sdl2
 import sdl2.ext
 import sdl2.sdlttf as sdlttf
 
+from engine.ruby.callable_value import _make_callable
+
 from ..builtin import Color, Rect, Tone
 from ..ruby.metaprogramming import RubyClassMeta, RubyObject
 from . import _state
-from .font import Font, _make_callable
+from .font import Font
 
 _creation_seq: int = 0
 

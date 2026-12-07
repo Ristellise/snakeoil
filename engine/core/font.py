@@ -22,6 +22,8 @@ from typing import Any
 
 import sdl2.sdlttf as sdlttf
 
+from engine.ruby.callable_value import _make_callable
+
 from ..builtin import Color
 from ..ruby.metaprogramming import RubyClassMeta
 
@@ -89,91 +91,6 @@ def _resolve_font_file(name: str) -> str | None:
                 if base.lower() == target:
                     return os.path.join(d, fn)
     return None
-
-
-_callable_class_cache: dict[type, type] = {}
-
-
-def _make_callable(value: Any) -> Any:
-    """Wrap a non-callable value so ``value()`` returns *value*.
-
-    Mirrors the helper in ``engine.rgss.functions``. Used so transpiled
-    ``font.color()`` reads work on plain Color/int/bool values.
-
-    The wrapper class is cached per type — creating a new class via
-    ``type()`` on every call (as the original did) is extremely expensive
-    and dominated frame time when sorting renderables by ``.z``.
-    """
-    if callable(value):
-        return value
-    base = type(value)
-    if base is type(None):
-        return _CallableNone
-    if base is bool:
-        return _CallableBool(value)
-    cls = _callable_class_cache.get(base)
-    if cls is None:
-        try:
-            cls = type("_C", (base,), {"__call__": lambda self, *a, **k: self})
-            _callable_class_cache[base] = cls
-        except (TypeError, ValueError):
-            return lambda *a, _v=value, **k: _v
-    try:
-        return cls(value)
-    except (TypeError, ValueError):
-        return lambda *a, _v=value, **k: _v
-
-
-class _CallableNoneType:
-    """Callable None proxy."""
-
-    def __bool__(self) -> bool:
-        return False
-
-    def __eq__(self, other: object) -> bool:
-        return other is None
-
-    def __ne__(self, other: object) -> bool:
-        return other is not None
-
-    def __hash__(self) -> int:
-        return hash(None)
-
-    def __repr__(self) -> str:
-        return "None"
-
-    def __call__(self, *a: Any, **k: Any) -> None:
-        return None
-
-
-_CallableNone = _CallableNoneType()
-
-
-class _CallableBool:
-    """Callable bool proxy (bool can't be subclassed)."""
-
-    __slots__ = ("_value",)
-
-    def __init__(self, value: Any) -> None:
-        self._value = bool(value)
-
-    def __call__(self, *a: Any, **k: Any) -> bool:
-        return self._value
-
-    def __bool__(self) -> bool:
-        return self._value
-
-    def __eq__(self, other: Any) -> bool:
-        return self._value == other
-
-    def __ne__(self, other: Any) -> bool:
-        return self._value != other
-
-    def __hash__(self) -> int:
-        return hash(self._value)
-
-    def __repr__(self) -> str:
-        return repr(self._value)
 
 
 _DEFAULT_PROPS = frozenset(

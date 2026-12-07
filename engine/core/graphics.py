@@ -19,43 +19,10 @@ import sdl2
 import sdl2.ext
 
 from engine.debug_stub import stub_log
+from engine.ruby.callable_value import _make_callable
 from engine.ruby.metaprogramming import RubyClassMeta
 
 from . import _state
-
-_callable_class_cache: dict[type, type] = {}
-
-
-def _make_callable(value: Any) -> Any:
-    """Wrap a non-callable so ``value()`` returns *value*.
-
-    Wrapper class is cached per type (see ``engine.core.font._make_callable``).
-    """
-    if callable(value):
-        return value
-    base = type(value)
-    if base is type(None):
-        return lambda *a, **k: None
-    if base is bool:
-        return lambda *a, _v=value, **k: _v
-    cls = _callable_class_cache.get(base)
-    if cls is None:
-        try:
-            cls = type(
-                "_C",
-                (base,),
-                {
-                    "__call__": lambda self, *a, _b=base, **k: _b(self),
-                    "__reduce__": lambda self, _b=base: (_b, (_b(self),)),
-                },
-            )
-            _callable_class_cache[base] = cls
-        except (TypeError, ValueError):
-            return lambda *a, _v=value, **k: value
-    try:
-        return cls(value)
-    except (TypeError, ValueError):
-        return lambda *a, _v=value, **k: value
 
 
 def _element_sort_key(e: Any) -> tuple[int, int, int, int, int, int, int]:
@@ -146,7 +113,8 @@ class Graphics(metaclass=_GraphicsMeta):
     def init(
         width: int = 544, height: int = 416, title: str = "SnakeOil Engine"
     ) -> None:
-        """Create the SDL2 window and renderer. Called on engine import."""
+        """Create the SDL2 window and renderer."""
+        _state.ensure_sdl_init()
         Graphics._width = width
         Graphics._height = height
         _state._window = sdl2.ext.Window(title, size=(width, height))
@@ -155,6 +123,12 @@ class Graphics(metaclass=_GraphicsMeta):
             _state._window, flags=sdl2.SDL_RENDERER_ACCELERATED
         )
         Graphics._last_time = time.time()
+
+    @staticmethod
+    def ensure_init(title: str = "SnakeOil Engine") -> None:
+        """Initialize the SDL2 window and renderer if not already created."""
+        if _state._renderer is None:
+            Graphics.init(Graphics._width, Graphics._height, title=title)
 
     @staticmethod
     def update() -> None:

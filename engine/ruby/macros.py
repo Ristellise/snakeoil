@@ -12,6 +12,7 @@ import sys
 from typing import Any
 
 from .array import Array
+from .callable_value import _make_callable
 
 
 def _attr_names(args: tuple[Any, ...]) -> list[str]:
@@ -63,8 +64,6 @@ def _make_reader(name: str) -> Any:
     key = "_" + name
 
     def getter(self: Any) -> Any:
-        from engine.rgss.functions import _make_callable
-
         return _make_callable(self.__dict__.get(key))
 
     return property(getter)
@@ -89,8 +88,6 @@ def _make_accessor(name: str) -> Any:
     key = "_" + name
 
     def getter(self: Any) -> Any:
-        from engine.rgss.functions import _make_callable
-
         return _make_callable(self.__dict__.get(key))
 
     def setter(self: Any, value: Any) -> None:
