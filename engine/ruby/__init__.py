@@ -4,49 +4,49 @@ Ruby builtin types (Hash, Array, RubyString) reimplemented as Python subclasses,
 plus Kernel helpers, metaprogramming constructs, and module/attribute macros.
 Nothing here is RGSS-specific — this is the reusable Ruby language layer."""
 
-from ._globals import g, GlobalVars
-from .hash import Hash
-from .array import Array, _invoke_block
-from .string import RubyString
-from .rb_time import Time
-from .marshal import Marshal
-from .rb_math import Math
-from .rb_gc import GC
-from .rb_zlib import Zlib
-from .rb_fiber import Fiber, FiberError
-from .exceptions import (
-    StandardError,
-    RGSSError,
-    RGSSReset,
-    ArgumentError,
-    RangeError,
-    FloatDomainError,
-    NoMethodError,
-    RegexpError,
-    SystemCallError,
-    SystemStackError,
-    LocalJumpError,
-    NoMemoryError,
-    ScriptError,
-    TypeError,
-    RuntimeError,
-    ZeroDivisionError,
-    NotImplementedError,
-    IndexError,
-    IOError,
-    EOFError,
-    NameError,
-    SyntaxError,
-    SystemExit,
-    Errno,
-)
-
 # Ruby built-in class aliases. Scripts reference these by name (e.g.
 # ``isinstance(diagram, String)``) and reopen them (``class String``).
 # They must point to the real Python type so ``is_a?`` / ``instance_of?``
 # checks work and ``_reopen_class`` copies methods onto the right class.
 import numbers as _numbers
 import re as _re
+
+from ._globals import GlobalVars, g
+from .array import Array, _invoke_block
+from .exceptions import (
+    ArgumentError,
+    EOFError,
+    Errno,
+    FloatDomainError,
+    IndexError,
+    IOError,
+    LocalJumpError,
+    NameError,
+    NoMemoryError,
+    NoMethodError,
+    NotImplementedError,
+    RangeError,
+    RegexpError,
+    RGSSError,
+    RGSSReset,
+    RuntimeError,
+    ScriptError,
+    StandardError,
+    SyntaxError,
+    SystemCallError,
+    SystemExit,
+    SystemStackError,
+    TypeError,
+    ZeroDivisionError,
+)
+from .hash import Hash
+from .marshal import Marshal
+from .rb_fiber import Fiber, FiberError
+from .rb_gc import GC
+from .rb_math import Math
+from .rb_time import Time
+from .rb_zlib import Zlib
+from .string import RubyString
 
 String = RubyString
 Integer = int
@@ -62,41 +62,92 @@ FalseClass = None  # set below, after RubyObject is imported
 Symbol = str  # symbols are strings in our implementation
 Proc = object  # placeholder — blocks are plain Python callables
 Range = range
-from .functions import RE_MATCH, RubyRegexp, TOPLEVEL_BINDING, sprintf, loop, each, _rescue, _aget, _aset, _ruby_slice, _augassign_attr, _register_scoped, _self_ref, rand, srand, _ruby_truthy, _cmp, _ruby_div, _to_i, _to_f, _to_s, _next, _ceil, _floor, _round, _truncate, _even, _odd, _pred, _chr, _gcd, _digits, _divmod, _pow, _finite, _nan, _step, _to_a, _const_get, _defined, _re_compile, ruby_eval, raise_, p, puts, proc, caller, _next_block, _break_block
+from .functions import (
+    RE_MATCH,
+    TOPLEVEL_BINDING,
+    RubyRegexp,
+    _aget,
+    _aset,
+    _augassign_attr,
+    _break_block,
+    _ceil,
+    _chr,
+    _cmp,
+    _const_get,
+    _defined,
+    _digits,
+    _divmod,
+    _even,
+    _finite,
+    _floor,
+    _gcd,
+    _nan,
+    _next,
+    _next_block,
+    _odd,
+    _pow,
+    _pred,
+    _re_compile,
+    _register_scoped,
+    _rescue,
+    _round,
+    _ruby_div,
+    _ruby_slice,
+    _ruby_truthy,
+    _self_ref,
+    _step,
+    _to_a,
+    _to_f,
+    _to_i,
+    _to_s,
+    _truncate,
+    caller,
+    each,
+    loop,
+    p,
+    proc,
+    puts,
+    raise_,
+    rand,
+    ruby_eval,
+    sprintf,
+    srand,
+)
+
 Regexp = RubyRegexp
 from .macros import (
+    _instance_methods,
+    alias_method,
+    attr,
+    attr_accessor,
     attr_reader,
     attr_writer,
-    attr_accessor,
-    attr,
-    _instance_methods,
-    include,
     extend,
+    include,
     module_function,
-    alias_method,
-    remove_method,
-    undef_method,
     private,
     private_class_method,
     protected,
     public,
     public_class_method,
+    remove_method,
+    undef_method,
 )
 from .metaprogramming import (
+    Comparable,
+    Enumerable,
+    Kernel,
+    RubyObject,
+    Singleton,
+    Struct,
     _classmethod,
     _DeferredSelfNew,
     _reopen_class,
     _RubyMethod,
-    Enumerable,
-    Comparable,
-    Kernel,
-    Singleton,
-    RubyObject,
-    Struct,
-    instance_eval,
     class_eval,
-    module_eval,
     define_method,
+    instance_eval,
+    module_eval,
 )
 
 # Now that RubyObject is imported, wire up Object and Proc aliases

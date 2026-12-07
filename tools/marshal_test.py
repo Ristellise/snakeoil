@@ -23,9 +23,8 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 
 from engine.ruby.array import Array
 from engine.ruby.hash import Hash
-from engine.ruby.string import RubyString
 from engine.ruby.marshal import Marshal
-
+from engine.ruby.string import RubyString
 
 # --- Module-level test classes (so __qualname__ is a bare name, matching
 #     how real Game_* classes are defined at the top level of the shared

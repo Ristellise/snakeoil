@@ -18,11 +18,10 @@ from typing import Any
 import sdl2
 import sdl2.ext
 
-from . import _state
-from .input import Input
 from engine.debug_stub import stub_log
 from engine.ruby.metaprogramming import RubyClassMeta
 
+from . import _state
 
 _callable_class_cache: dict[type, type] = {}
 
@@ -142,11 +141,6 @@ class Graphics(metaclass=_GraphicsMeta):
                 )
         except Exception:
             pass  # Window not yet created — ignore
-
-    @staticmethod
-    def play_movie(filename: str) -> None:
-        """Ruby ``Graphics.play_movie(filename)`` (RGSS3) — stub no-op."""
-        stub_log(f"Graphics.play_movie({filename!r})")
 
     @staticmethod
     def init(
@@ -448,11 +442,6 @@ class Graphics(metaclass=_GraphicsMeta):
         Graphics._last_time = time.time()
 
     @staticmethod
-    def play_movie(filename: Any = None) -> None:
-        """Ruby ``Graphics.play_movie(filename)`` — RGSS3 movie playback stub."""
-        return None
-
-    @staticmethod
     def fadeout(duration: int) -> None:
         """Ruby ``Graphics.fadeout(n)`` — fade screen to black over *n* frames."""
         d = max(1, int(duration))
@@ -494,7 +483,6 @@ class Graphics(metaclass=_GraphicsMeta):
             sdl2.SDL_SetRenderDrawBlendMode(
                 _state._renderer.sdlrenderer, sdl2.SDL_BLENDMODE_BLEND
             )
-            from .renderables import Viewport
 
             active_elements = [
                 e for e in _state._elements if not getattr(e, "_rgss_disposed", False)
@@ -523,6 +511,7 @@ class Graphics(metaclass=_GraphicsMeta):
         """Read pixels from the current renderer backbuffer and save as PNG."""
         import os
         import sys
+
         import sdl2.sdlimage as sdlimage
 
         if _state._renderer is None:
@@ -556,7 +545,9 @@ class Graphics(metaclass=_GraphicsMeta):
         """Render all live elements onto an offscreen ``width x height`` target and save PNG."""
         import os
         import sys
+
         import sdl2.sdlimage as sdlimage
+
         from .renderables import Viewport
 
         if _state._renderer is None:
@@ -656,8 +647,8 @@ class Graphics(metaclass=_GraphicsMeta):
 
     @staticmethod
     @stub_log
-    def play_movie(filename: str) -> None:
-        """Ruby ``Graphics.play_movie`` — no-op (movies not supported)."""
+    def play_movie(filename: Any = None) -> None:
+        """Ruby ``Graphics.play_movie(filename)`` — RGSS3 movie playback stub."""
         pass
 
     @staticmethod

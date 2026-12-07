@@ -11,11 +11,11 @@ def load_scripts(
     render_map_spec: tuple[int, str] | None = None,
     teleport_spec: tuple[int, int, int, int] | None = None,
 ):
-    import engine.core as core
-    import engine.ruby as ruby
-    import engine.rgss as rgss
     import engine.builtin as builtin
+    import engine.core as core
     import engine.crash_log as crash_log
+    import engine.rgss as rgss
+    import engine.ruby as ruby
     from engine.win32 import Win32API
 
     if not os.path.exists(scripts_dir):
@@ -152,7 +152,6 @@ def load_scripts(
         "Kernel": ruby.Kernel,
         "Singleton": ruby.Singleton,
         "BasicObject": ruby.RubyObject,
-        "Object": ruby.RubyObject,
         "RubyObject": ruby.RubyObject,
         # --- Ruby built-in class names (for is_a?/kind_of?/instance_of? checks) ---
         "String": ruby.String,
@@ -217,7 +216,7 @@ def load_scripts(
             continue
         filepath = os.path.join(scripts_dir, filename)
         try:
-            with open(filepath, "r", encoding="utf-8") as f:
+            with open(filepath, encoding="utf-8") as f:
                 code = f.read()
                 compiled = compile(code, filepath, "exec")
                 shared_namespace["__FILE__"] = ruby.RubyString(filename)
@@ -372,6 +371,7 @@ def _extract_scripts_from_bytes(raw_bytes: bytes, output_dir: str) -> int:
     """Unpack Ruby Marshal ``Scripts.rvdata2`` bytes into ``output_dir/*.rb``."""
     import io
     import zlib
+
     import rubymarshal.reader
 
     os.makedirs(output_dir, exist_ok=True)
@@ -634,7 +634,7 @@ def main():
         print(f"[SnakeOil] Scripts ready at: {scripts_dir}")
         return
 
-    import engine.core  # opens SDL2 window & renderer
+    import engine.core  # noqa: F401 — opens SDL2 window & renderer
     import engine.crash_log as crash_log
     from engine.debug_stub import reset_log as reset_stub_log
 
@@ -647,8 +647,8 @@ def main():
         archive.init(game_dir)
 
     if args.tas is not None:
-        from engine.tas import TASPlayer
         from engine.core.input import set_tas
+        from engine.tas import TASPlayer
 
         set_tas(TASPlayer(args.tas))
         print(f"WINPID {os.getpid()}", flush=True)

@@ -40,7 +40,7 @@ class Hash(dict):
         super().__init__(*args, **kwargs)
 
     @classmethod
-    def new(cls, default: Any = None, block: Any = None) -> "Hash":
+    def new(cls, default: Any = None, block: Any = None) -> Hash:
         """Ruby ``Hash.new`` — create a Hash with an optional default.
 
         - ``Hash.new`` → empty Hash, missing keys return None.
@@ -73,16 +73,16 @@ class Hash(dict):
 
         return _remap_bang_is(self, name)
 
-    def __call__(self, *a: Any, **k: Any) -> "Hash":
+    def __call__(self, *a: Any, **k: Any) -> Hash:
         """Return self so transpiled ``obj.hash_attr()`` returns the live Hash."""
         return self
 
-    def clear(self) -> "Hash":
+    def clear(self) -> Hash:
         """Remove all entries. Returns self (Ruby idiom)."""
         super().clear()
         return self
 
-    def dup(self) -> "Hash":
+    def dup(self) -> Hash:
         """Ruby ``Hash#dup`` — shallow copy preserving default value/block."""
         h = Hash()
         h.update(self)
@@ -91,7 +91,7 @@ class Hash(dict):
         h._has_default = self._has_default
         return h
 
-    def clone(self) -> "Hash":
+    def clone(self) -> Hash:
         """Ruby ``Hash#clone`` — shallow copy (same as dup)."""
         return self.dup()
 
@@ -109,21 +109,21 @@ class Hash(dict):
         """Ruby ``Hash#to_a`` — returns an Array of ``[key, value]`` pairs."""
         return Array([Array([k, v]) for k, v in self.items()])
 
-    def invert(self) -> "Hash":
+    def invert(self) -> Hash:
         """Ruby ``Hash#invert`` — return a new Hash with values mapped to keys."""
         h = Hash()
         for k, v in self.items():
             h[v] = k
         return h
 
-    def merge(self, other: Any) -> "Hash":
+    def merge(self, other: Any) -> Hash:
         """Ruby ``Hash#merge`` — return a new Hash combining self and *other*."""
         h = self.dup()
         if isinstance(other, dict):
             h.update(other)
         return h
 
-    def merge_bang(self, other: Any) -> "Hash":
+    def merge_bang(self, other: Any) -> Hash:
         """Ruby ``Hash#merge!`` / ``update`` — merge *other* into self in place."""
         if isinstance(other, dict):
             self.update(other)
@@ -131,7 +131,6 @@ class Hash(dict):
 
     def map(self, func: Callable[..., Any] | None = None) -> Array:
         """Ruby ``Hash#map`` / ``collect`` — return Array of block results."""
-        from .functions import _ruby_truthy
 
         if func is None:
             return self.to_a()
@@ -154,7 +153,7 @@ class Hash(dict):
         """Alias for ``map``."""
         return self.map(func)
 
-    def select(self, func: Callable[..., Any] | None = None) -> "Hash":
+    def select(self, func: Callable[..., Any] | None = None) -> Hash:
         """Ruby ``Hash#select`` — return a new Hash of entries where block is truthy."""
         from .functions import _ruby_truthy
 
@@ -176,11 +175,11 @@ class Hash(dict):
             return e.value
         return h
 
-    def find_all(self, func: Callable[..., Any] | None = None) -> "Hash":
+    def find_all(self, func: Callable[..., Any] | None = None) -> Hash:
         """Alias for ``select``."""
         return self.select(func)
 
-    def reject(self, func: Callable[..., Any] | None = None) -> "Hash":
+    def reject(self, func: Callable[..., Any] | None = None) -> Hash:
         """Ruby ``Hash#reject`` — return a new Hash of entries where block is falsy."""
         from .functions import _ruby_truthy
 
@@ -284,7 +283,7 @@ class Hash(dict):
         """Ruby ``delete`` — remove *key*, return its value (or nil)."""
         return self.pop(key, None)
 
-    def concat(self, other: Any) -> "Hash":
+    def concat(self, other: Any) -> Hash:
         """Ruby ``concat`` — merge another hash into self. Returns self."""
         if isinstance(other, dict):
             self.update(other)
@@ -294,7 +293,7 @@ class Hash(dict):
 
     # --- iteration (with break/next support) ---
 
-    def each_key(self, func: Callable[[Any], Any] | None = None) -> "Hash":
+    def each_key(self, func: Callable[[Any], Any] | None = None) -> Hash:
         """Ruby ``each_key`` — call *func* with each key. Returns self."""
         if func:
             try:
@@ -307,7 +306,7 @@ class Hash(dict):
                 pass
         return self
 
-    def each_value(self, func: Callable[[Any], Any] | None = None) -> "Hash":
+    def each_value(self, func: Callable[[Any], Any] | None = None) -> Hash:
         """Ruby ``each_value`` — call *func* with each value. Returns self."""
         if func:
             try:
@@ -320,7 +319,7 @@ class Hash(dict):
                 pass
         return self
 
-    def each(self, func: Callable[[Any, Any], Any] | None = None) -> "Hash":
+    def each(self, func: Callable[[Any, Any], Any] | None = None) -> Hash:
         """Ruby ``each`` — call *func*(key, value) for each pair. Returns self."""
         if func:
             try:
@@ -335,10 +334,10 @@ class Hash(dict):
 
     each_pair = each
 
-    def untaint(self) -> "Hash":
+    def untaint(self) -> Hash:
         return self
 
-    def taint(self) -> "Hash":
+    def taint(self) -> Hash:
         return self
 
     def tainted(self) -> bool:

@@ -16,9 +16,12 @@ from __future__ import annotations
 import functools
 import inspect
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from engine.ruby.functions import _ruby_truthy
+
+if TYPE_CHECKING:
+    from .hash import Hash
 
 
 def _invoke_block(func: Callable[..., Any], i: int) -> Any:
@@ -52,7 +55,7 @@ class Array(list):
         cls,
         size_or_arr: list | int | None = None,
         second: Any = None,
-    ) -> "Array":
+    ) -> Array:
         """Construct an Array. See module docstring for the call forms."""
         if size_or_arr is None:
             data: list = []
@@ -82,7 +85,7 @@ class Array(list):
 
         return _remap_bang_is(self, name)
 
-    def __call__(self, *a: Any, **k: Any) -> "Array":
+    def __call__(self, *a: Any, **k: Any) -> Array:
         """Return self so transpiled ``obj.arr_attr()`` returns the live Array."""
         return self
 
@@ -119,25 +122,25 @@ class Array(list):
             return Array(result)
         return result
 
-    def unshift(self, *items: Any) -> "Array":
+    def unshift(self, *items: Any) -> Array:
         """Ruby ``Array#unshift`` — prepend items to the front, return self."""
         self[0:0] = items
         return self
 
-    def push(self, *items: Any) -> "Array":
+    def push(self, *items: Any) -> Array:
         """Ruby ``Array#push`` — append items to the end, return self."""
         self.extend(items)
         return self
 
-    def dup(self) -> "Array":
+    def dup(self) -> Array:
         """Ruby ``Array#dup`` — shallow copy."""
         return Array(self)
 
-    def to_a(self) -> "Array":
+    def to_a(self) -> Array:
         """Ruby ``Array#to_a`` — returns self."""
         return self
 
-    def clone(self) -> "Array":
+    def clone(self) -> Array:
         """Ruby ``Array#clone`` — shallow copy (same as dup)."""
         return self.dup()
 
@@ -196,7 +199,7 @@ class Array(list):
 
     # --- set operators (Ruby semantics: ordered, deduplicated) ---
 
-    def __add__(self, other: list) -> "Array":
+    def __add__(self, other: list) -> Array:
         """Ruby ``Array#+`` — concatenate self and other into a new Array.
 
         Preserves duplicates (unlike ``|``). Does not modify self. ``other``
@@ -204,7 +207,7 @@ class Array(list):
         """
         return Array(list(self) + list(other))
 
-    def __and__(self, other: list | set) -> "Array":
+    def __and__(self, other: list | set) -> Array:
         """Ruby ``Array#&`` — intersection, order of self, no duplicates."""
         seen: set = set()
         other_set = set(other) if isinstance(other, (list, tuple, set)) else {other}
@@ -220,7 +223,7 @@ class Array(list):
                     result.append(x)
         return result
 
-    def __or__(self, other: list) -> "Array":
+    def __or__(self, other: list) -> Array:
         """Ruby ``Array#|`` — union, order of self then other, no duplicates."""
         seen: set = set()
         result = Array()
@@ -234,7 +237,7 @@ class Array(list):
                     result.append(x)
         return result
 
-    def __sub__(self, other: list | set) -> "Array":
+    def __sub__(self, other: list | set) -> Array:
         """Ruby ``Array#-`` — elements in self not in other, no duplicates."""
         other_list = list(other) if isinstance(other, (list, tuple, set)) else [other]
         seen: set = set()
@@ -249,7 +252,7 @@ class Array(list):
                     result.append(x)
         return result
 
-    def __lshift__(self, item: Any) -> "Array":
+    def __lshift__(self, item: Any) -> Array:
         """Ruby ``Array#<<`` — append item, return self."""
         self.append(item)
         return self
@@ -262,7 +265,7 @@ class Array(list):
             return self.join(other)
         return Array(list.__mul__(self, int(other)))
 
-    def __rmul__(self, other: Any) -> "Array":
+    def __rmul__(self, other: Any) -> Array:
         return Array(list.__mul__(self, int(other)))
 
     # --- predicates ---
@@ -282,6 +285,7 @@ class Array(list):
         Returns ``None`` if no match is found.
         """
         import re as _re
+
         from .functions import RubyRegexp
         from .metaprogramming import _is_block
 
@@ -347,11 +351,11 @@ class Array(list):
             return min(self, key=functools.cmp_to_key(lambda a, b: block(a, b)))
         return min(self)
 
-    def compact(self) -> "Array":
+    def compact(self) -> Array:
         """Ruby ``Array#compact`` — returns a copy with ``None`` elements removed."""
         return Array(x for x in self if x is not None)
 
-    def flatten(self, depth: int | None = None) -> "Array":
+    def flatten(self, depth: int | None = None) -> Array:
         """Ruby ``Array#flatten`` — returns a flattened copy."""
         result: list = []
         if depth is None:
@@ -380,9 +384,9 @@ class Array(list):
             return self[-1] if self else None
         return Array(self[-n:]) if n > 0 else Array()
 
-    def each_index(self, block: Any = None) -> "Array":
+    def each_index(self, block: Any = None) -> Array:
         """Ruby ``Array#each_index`` — pass each index to the block."""
-        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+        from engine.core.block_iter import BreakFromBlock, NextFromBlock
 
         if block is None:
             return self
@@ -395,7 +399,7 @@ class Array(list):
                 break
         return self
 
-    def delete_if(self, block: Any = None) -> "Array":
+    def delete_if(self, block: Any = None) -> Array:
         """Ruby ``Array#delete_if`` — like reject! but always returns self."""
         if block is None:
             return self
@@ -407,7 +411,7 @@ class Array(list):
                 i += 1
         return self
 
-    def keep_if(self, block: Any = None) -> "Array":
+    def keep_if(self, block: Any = None) -> Array:
         """Ruby ``Array#keep_if`` — keep elements for which block returns true."""
         if block is None:
             return self
@@ -421,9 +425,9 @@ class Array(list):
 
     # --- Enumerable methods (Array includes Enumerable in Ruby) ---
 
-    def each(self, block: Any = None) -> "Array":
+    def each(self, block: Any = None) -> Array:
         """Ruby ``Array#each`` — pass each element to the block."""
-        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+        from engine.core.block_iter import BreakFromBlock, NextFromBlock
 
         if block is None:
             return self
@@ -436,9 +440,9 @@ class Array(list):
                 break
         return self
 
-    def map(self, block: Any = None) -> "Array":
+    def map(self, block: Any = None) -> Array:
         """Ruby ``Array#map`` / ``collect`` — return new array of block results."""
-        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+        from engine.core.block_iter import BreakFromBlock, NextFromBlock
 
         if block is None:
             return self
@@ -453,13 +457,13 @@ class Array(list):
             result.append(val)
         return Array(result)
 
-    def collect(self, block: Any = None) -> "Array":
+    def collect(self, block: Any = None) -> Array:
         """Alias for ``map``."""
         return self.map(block)
 
-    def select(self, block: Any = None) -> "Array":
+    def select(self, block: Any = None) -> Array:
         """Ruby ``Array#select`` / ``find_all`` — elements where block is truthy."""
-        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+        from engine.core.block_iter import BreakFromBlock, NextFromBlock
 
         if block is None:
             return self
@@ -475,13 +479,13 @@ class Array(list):
                 result.append(item)
         return Array(result)
 
-    def find_all(self, block: Any = None) -> "Array":
+    def find_all(self, block: Any = None) -> Array:
         """Alias for ``select``."""
         return self.select(block)
 
-    def reject(self, block: Any = None) -> "Array":
+    def reject(self, block: Any = None) -> Array:
         """Ruby ``Array#reject`` — elements where block is falsy."""
-        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+        from engine.core.block_iter import BreakFromBlock, NextFromBlock
 
         if block is None:
             return self
@@ -497,7 +501,7 @@ class Array(list):
                 result.append(item)
         return Array(result)
 
-    def reject_bang(self, block: Any = None) -> "Array | None":
+    def reject_bang(self, block: Any = None) -> Array | None:
         """Ruby ``Array#reject!`` — remove elements in place where block is truthy."""
         if block is None:
             return None
@@ -509,7 +513,7 @@ class Array(list):
 
     def find(self, block: Any = None) -> Any:
         """Ruby ``Array#find`` / ``detect`` — first element where block is truthy."""
-        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+        from engine.core.block_iter import BreakFromBlock, NextFromBlock
 
         if block is None:
             return None
@@ -530,7 +534,7 @@ class Array(list):
 
     def any(self, block: Any = None) -> bool:
         """Ruby ``Array#any?`` — true if any element is truthy or block returns true."""
-        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+        from engine.core.block_iter import BreakFromBlock, NextFromBlock
 
         if block is None:
             return any(_ruby_truthy(item) for item in list(self))
@@ -547,7 +551,7 @@ class Array(list):
 
     def all(self, block: Any = None) -> bool:
         """Ruby ``Array#all?`` — true if all elements are truthy or block returns true."""
-        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+        from engine.core.block_iter import BreakFromBlock, NextFromBlock
 
         if block is None:
             return all(_ruby_truthy(item) for item in list(self))
@@ -564,7 +568,7 @@ class Array(list):
 
     def none(self, block: Any = None) -> bool:
         """Ruby ``Array#none?`` — true if no element is truthy or block returns true."""
-        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+        from engine.core.block_iter import BreakFromBlock, NextFromBlock
 
         if block is None:
             return not any(_ruby_truthy(item) for item in list(self))
@@ -583,6 +587,7 @@ class Array(list):
         """Ruby ``Array#count`` — count elements, or count matching, or count block-true."""
         if args:
             from engine.core.block_iter import BreakFromBlock, NextFromBlock
+
             from .functions import _ruby_truthy
             from .metaprogramming import _is_block
 
@@ -602,9 +607,9 @@ class Array(list):
             return sum(1 for item in list(self) if item == args[0])
         return len(self)
 
-    def each_with_index(self, block: Any = None) -> "Array":
+    def each_with_index(self, block: Any = None) -> Array:
         """Ruby ``Array#each_with_index`` — pass (item, index) to block."""
-        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+        from engine.core.block_iter import BreakFromBlock, NextFromBlock
 
         if block is None:
             return self
@@ -646,7 +651,7 @@ class Array(list):
         """Alias for ``inject``."""
         return self.inject(*args)
 
-    def partition(self, block: Any = None) -> "Array":
+    def partition(self, block: Any = None) -> Array:
         """Ruby ``Array#partition`` — return [[true_items], [false_items]]."""
         if block is None:
             return Array([Array(), Array()])
@@ -659,7 +664,7 @@ class Array(list):
                 false_items.append(item)
         return Array([Array(true_items), Array(false_items)])
 
-    def sort(self, block: Any = None) -> "Array":
+    def sort(self, block: Any = None) -> Array:
         """Ruby ``Array#sort`` — return a new array sorted with ``<=>`` or block.
 
         Without a block, sorts using each element's ``<=>`` (Python's natural
@@ -670,7 +675,7 @@ class Array(list):
             return Array(sorted(list(self)))
         return Array(sorted(list(self), key=functools.cmp_to_key(block)))
 
-    def sort_bang(self, block: Any = None) -> "Array":
+    def sort_bang(self, block: Any = None) -> Array:
         """Ruby ``Array#sort!`` — sort self in place with ``<=>`` or block, return self."""
         if block is None:
             list.sort(self)
@@ -678,13 +683,13 @@ class Array(list):
             list.sort(self, key=functools.cmp_to_key(block))
         return self
 
-    def sort_by(self, block: Any = None) -> "Array":
+    def sort_by(self, block: Any = None) -> Array:
         """Ruby ``Array#sort_by`` — sort by block result."""
         if block is None:
             return Array(sorted(list(self)))
         return Array(sorted(list(self), key=block))
 
-    def group_by(self, block: Any = None) -> "Hash":
+    def group_by(self, block: Any = None) -> Hash:
         """Ruby ``Array#group_by`` — group items by block result."""
         from engine.ruby.hash import Hash
 
@@ -701,25 +706,25 @@ class Array(list):
             h[k] = Array(v)
         return h
 
-    def take(self, n: int) -> "Array":
+    def take(self, n: int) -> Array:
         """Ruby ``Array#take`` — first n elements."""
         return Array(list(self)[:n])
 
-    def drop(self, n: int) -> "Array":
+    def drop(self, n: int) -> Array:
         """Ruby ``Array#drop`` — elements after first n."""
         return Array(list(self)[n:])
 
-    def zip(self, *others: Any) -> "Array":
+    def zip(self, *others: Any) -> Array:
         """Ruby ``Array#zip`` — zip with other arrays."""
-        return Array([Array(t) for t in zip(list(self), *others)])
+        return Array([Array(t) for t in zip(list(self), *others, strict=False)])
 
-    def reverse(self) -> "Array":
+    def reverse(self) -> Array:
         """Ruby ``Array#reverse`` — return a new reversed array."""
         return Array(reversed(list(self)))
 
-    def reverse_each(self, block: Any = None) -> "Array":
+    def reverse_each(self, block: Any = None) -> Array:
         """Ruby ``Array#reverse_each`` — iterate in reverse."""
-        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+        from engine.core.block_iter import BreakFromBlock, NextFromBlock
 
         if block is None:
             return self
@@ -732,7 +737,7 @@ class Array(list):
                 break
         return self
 
-    def flat_map(self, block: Any = None) -> "Array":
+    def flat_map(self, block: Any = None) -> Array:
         """Ruby ``Array#flat_map`` / ``collect_concat`` — map then flatten."""
         if block is None:
             return self
@@ -745,7 +750,7 @@ class Array(list):
                 result.append(mapped)
         return Array(result)
 
-    def collect_concat(self, block: Any = None) -> "Array":
+    def collect_concat(self, block: Any = None) -> Array:
         """Alias for ``flat_map``."""
         return self.flat_map(block)
 
@@ -760,7 +765,7 @@ class Array(list):
             acc = acc + val
         return acc
 
-    def uniq(self, block: Any = None) -> "Array":
+    def uniq(self, block: Any = None) -> Array:
         """Ruby ``Array#uniq`` — return a new array removing duplicate elements."""
         result = Array()
         seen: set[Any] = set()
@@ -777,7 +782,7 @@ class Array(list):
                     result.append(item)
         return result
 
-    def uniq_bang(self, block: Any = None) -> "Array | None":
+    def uniq_bang(self, block: Any = None) -> Array | None:
         """Ruby ``Array#uniq!`` — remove duplicates in place; return self or nil."""
         deduped = self.uniq(block)
         if len(deduped) == len(self):
@@ -785,18 +790,18 @@ class Array(list):
         self[:] = deduped
         return self
 
-    def map_bang(self, block: Any = None) -> "Array":
+    def map_bang(self, block: Any = None) -> Array:
         """Ruby ``Array#map!`` / ``collect!`` — replace elements in place."""
         if block is None:
             return self
         self[:] = self.map(block)
         return self
 
-    def collect_bang(self, block: Any = None) -> "Array":
+    def collect_bang(self, block: Any = None) -> Array:
         """Alias for ``map_bang``."""
         return self.map_bang(block)
 
-    def select_bang(self, block: Any = None) -> "Array | None":
+    def select_bang(self, block: Any = None) -> Array | None:
         """Ruby ``Array#select!`` — keep truthy elements in place; return self or nil."""
         if block is None:
             return None
@@ -806,7 +811,7 @@ class Array(list):
         self[:] = kept
         return self
 
-    def compact_bang(self) -> "Array | None":
+    def compact_bang(self) -> Array | None:
         """Ruby ``Array#compact!`` — remove nil elements in place; return self or nil."""
         kept = self.compact()
         if len(kept) == len(self):
@@ -814,12 +819,12 @@ class Array(list):
         self[:] = kept
         return self
 
-    def sort_by_bang(self, block: Any = None) -> "Array":
+    def sort_by_bang(self, block: Any = None) -> Array:
         """Ruby ``Array#sort_by!`` — sort in place by block result."""
         self[:] = self.sort_by(block)
         return self
 
-    def flatten_bang(self, depth: int | None = None) -> "Array | None":
+    def flatten_bang(self, depth: int | None = None) -> Array | None:
         """Ruby ``Array#flatten!`` — flatten in place; return self or nil."""
         flat = self.flatten(depth)
         if flat == self and all(not isinstance(x, list) for x in self):
@@ -844,7 +849,7 @@ class Array(list):
                 parts.append(str(x))
         return RubyString(s.join(parts))
 
-    def concat(self, other: Any) -> "Array":
+    def concat(self, other: Any) -> Array:
         """Ruby ``Array#concat`` — append elements of *other* to self."""
         if other is not None:
             self.extend(other)
@@ -878,14 +883,14 @@ class Array(list):
                 return i
         return None
 
-    def rotate(self, count: int = 1) -> "Array":
+    def rotate(self, count: int = 1) -> Array:
         """Ruby ``Array#rotate(count=1)`` — new array rotated so index *count* is first."""
         if not self:
             return Array()
         n = int(count) % len(self)
         return Array(self[n:] + self[:n])
 
-    def rotate_bang(self, count: int = 1) -> "Array":
+    def rotate_bang(self, count: int = 1) -> Array:
         """Ruby ``Array#rotate!`` — rotate in place."""
         if self:
             self[:] = self.rotate(count)
@@ -906,7 +911,7 @@ class Array(list):
         """Ruby 1.8 ``Array#choice`` — alias for ``sample``."""
         return self.sample()
 
-    def shuffle(self) -> "Array":
+    def shuffle(self) -> Array:
         """Ruby ``Array#shuffle`` — return a new randomly-ordered Array."""
         import random
 
@@ -914,23 +919,23 @@ class Array(list):
         random.shuffle(copy)
         return Array(copy)
 
-    def shuffle_bang(self) -> "Array":
+    def shuffle_bang(self) -> Array:
         """Ruby ``Array#shuffle!`` — shuffle in place."""
         import random
 
         random.shuffle(self)
         return self
 
-    def untaint(self) -> "Array":
+    def untaint(self) -> Array:
         return self
 
-    def taint(self) -> "Array":
+    def taint(self) -> Array:
         return self
 
     def tainted(self) -> bool:
         return False
 
-    def combination(self, n: int, block: Any = None) -> "Array":
+    def combination(self, n: int, block: Any = None) -> Array:
         """Ruby ``Array#combination(n)`` — combinations of length *n*."""
         import itertools
 
@@ -941,7 +946,7 @@ class Array(list):
             return self
         return combos
 
-    def fill(self, *args: Any) -> "Array":
+    def fill(self, *args: Any) -> Array:
         """Ruby ``Array#fill`` — fill array elements with a value or block."""
         if not args:
             return self
@@ -984,9 +989,9 @@ class Array(list):
                 self[i] = val
         return self
 
-    def each_slice(self, n: int, block: Any = None) -> "Array":
+    def each_slice(self, n: int, block: Any = None) -> Array:
         """Ruby ``Enumerable#each_slice(n)`` — iterate in slices of size *n*."""
-        from engine.core.block_iter import NextFromBlock, BreakFromBlock
+        from engine.core.block_iter import BreakFromBlock, NextFromBlock
 
         step = max(1, int(n))
         slices = Array([Array(self[i : i + step]) for i in range(0, len(self), step)])
@@ -1001,13 +1006,13 @@ class Array(list):
             return None  # type: ignore[return-value]
         return slices
 
-    def transpose(self) -> "Array":
+    def transpose(self) -> Array:
         """Ruby ``Array#transpose`` — transpose a 2D array."""
         if not self:
             return Array()
-        return Array([Array(col) for col in zip(*self)])
+        return Array([Array(col) for col in zip(*self, strict=False)])
 
-    def product(self, *others: Any, block: Any = None) -> "Array":
+    def product(self, *others: Any, block: Any = None) -> Array:
         """Ruby ``Array#product(*others)`` — cartesian product."""
         import itertools
 

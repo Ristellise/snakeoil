@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 import sys
-import threading
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -238,6 +237,7 @@ class FiberCapTest(unittest.TestCase):
         """Dropping a suspended fiber wakes and exits its backing thread on GC."""
         import gc
         import time
+
         from engine.ruby import rb_fiber
         before = rb_fiber._live_count
         f = Fiber(lambda: Fiber.yield_())

@@ -38,7 +38,7 @@ CAP = 256
 
 _live_lock = threading.Lock()
 _live_count = 0
-_current_state: "_FiberState | None" = None
+_current_state: _FiberState | None = None
 
 
 class FiberError(Exception):

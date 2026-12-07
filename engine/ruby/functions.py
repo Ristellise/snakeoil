@@ -7,12 +7,14 @@ with auto-extending lists."""
 
 from __future__ import annotations
 
+import ast as _ast
+import operator as _operator
+import os as _os
+import random as _random
 import re
 from collections import UserString
 from collections.abc import Callable, Iterable
 from typing import Any
-
-import ast as _ast
 
 from ..core.block_iter import BreakFromBlock, NextFromBlock
 from ._globals import g
@@ -30,7 +32,7 @@ class RubyRegexp:
     def __init__(self, pattern: re.Pattern) -> None:
         self._pattern = pattern
 
-    def __call__(self, *a: Any, **k: Any) -> "RubyRegexp":
+    def __call__(self, *a: Any, **k: Any) -> RubyRegexp:
         return self
 
     @property
@@ -272,8 +274,6 @@ def _aset(obj: list | dict, idx: Any, value: Any) -> Any:
 
 
 # Maps Ruby operator symbols to Python binary operator functions.
-import operator as _operator
-
 _AUG_OPS: dict[str, Callable[[Any, Any], Any]] = {
     "+": _operator.add,
     "-": _operator.sub,
@@ -318,9 +318,10 @@ def _register_scoped(
     if len(chain) < 2:
         return
     import sys
+
     from .metaprogramming import (
-        RubyObject,
         _OBJECT_INCLUDED_MODULES,
+        RubyObject,
         _reopen_class,
     )
 
@@ -368,6 +369,7 @@ def _self_ref(class_name: str) -> Any:
     ``Object.__send__(:include, self)`` see the real module immediately.
     """
     import sys
+
     from .metaprogramming import RubyObject
 
     frame = sys._getframe(1)
@@ -408,9 +410,6 @@ def _self_ref(class_name: str) -> Any:
     _sync_locals(stub)
     return stub
 
-
-import os as _os
-import random as _random
 
 _initial_seed: int = int.from_bytes(_os.urandom(4), "big")
 _seed: int = _initial_seed
@@ -959,6 +958,7 @@ def proc(block: Any = None) -> Any:
 def caller(start: int = 1) -> Any:
     """Ruby ``Kernel#caller`` — return call stack as an Array of RubyStrings."""
     import traceback
+
     from .array import Array
     from .string import RubyString
 

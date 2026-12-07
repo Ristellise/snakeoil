@@ -20,7 +20,6 @@ import os
 from collections import UserString
 from typing import Any
 
-import sdl2
 import sdl2.sdlttf as sdlttf
 
 from ..builtin import Color
@@ -128,12 +127,23 @@ def _make_callable(value: Any) -> Any:
 class _CallableNoneType:
     """Callable None proxy."""
 
-    __bool__ = lambda self: False
-    __eq__ = lambda self, other: other is None
-    __ne__ = lambda self, other: other is not None
-    __hash__ = lambda self: hash(None)
-    __repr__ = lambda self: "None"
-    __call__ = lambda self, *a, **k: None
+    def __bool__(self) -> bool:
+        return False
+
+    def __eq__(self, other: object) -> bool:
+        return other is None
+
+    def __ne__(self, other: object) -> bool:
+        return other is not None
+
+    def __hash__(self) -> int:
+        return hash(None)
+
+    def __repr__(self) -> str:
+        return "None"
+
+    def __call__(self, *a: Any, **k: Any) -> None:
+        return None
 
 
 _CallableNone = _CallableNoneType()
@@ -264,7 +274,7 @@ class Font(metaclass=_FontMeta):
         """``len(font)`` returns the font size (transpiler routes ``.size`` → ``len``)."""
         return self._data.get("size", 0)
 
-    def __call__(self, *a: Any, **k: Any) -> "Font":
+    def __call__(self, *a: Any, **k: Any) -> Font:
         """Return self so transpiled ``bitmap.font()`` works without wrapping."""
         return self
 

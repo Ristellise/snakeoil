@@ -65,6 +65,7 @@ def handle_sdl_event(event: Any) -> None:
             alt_held = bool(event.key.keysym.mod & sdl2.KMOD_ALT)
             if sym == sdl2.SDLK_F11 or (sym == sdl2.SDLK_RETURN and alt_held):
                 from engine.core import _state
+
                 from .upscale import toggle_fullscreen
 
                 if _state._window is not None:

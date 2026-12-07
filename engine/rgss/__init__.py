@@ -3,8 +3,10 @@
 Mock/stub implementations of RGSS builtins (RPG, Sound, Audio, Win32API) and
 RGSS entry points (rgss_main, load_data, msgbox). These are crash-free shims."""
 
-from .mocks import Win32API, Sound, Audio, RPG, Thread, File, FileTest, Dir
-from .functions import load_data, save_data, msgbox, msgbox_p, rgss_main, rgss_stop
+from engine.win32 import Win32API
+
+from .functions import load_data, msgbox, msgbox_p, rgss_main, rgss_stop, save_data
+from .mocks import RPG, Audio, Dir, File, FileTest, Sound, Thread
 
 __all__ = [
     "Win32API",

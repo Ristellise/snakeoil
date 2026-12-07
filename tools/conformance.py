@@ -20,8 +20,6 @@ from __future__ import annotations
 import glob
 import os
 import sys
-import types
-import traceback
 
 import tree_sitter_ruby as tsruby
 from tree_sitter import Language, Parser
@@ -110,8 +108,8 @@ def build_namespace() -> dict:
     sys.modules["engine.core.block_iter"] = block_iter
 
     # Now safe to import — won't trigger SDL.
-    import engine.ruby as ruby
     import engine.builtin as builtin
+    import engine.ruby as ruby
 
     _RGSS = _types.SimpleNamespace(
         each=block_iter.each,
@@ -519,7 +517,7 @@ def main() -> int:
     snippets.extend(SYNTHETIC_TESTS)
     print(f"# Conformance: {real_count} real + {len(SYNTHETIC_TESTS)} synthetic "
           f"= {len(snippets)} snippets")
-    print(f"# (transpile + exec each, no SDL, no game data)")
+    print("# (transpile + exec each, no SDL, no game data)")
     print()
 
     namespace = build_namespace()

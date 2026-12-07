@@ -7,19 +7,17 @@ an element removes it from the render list."""
 from __future__ import annotations
 
 from collections import UserString
+from ctypes import byref as _byref
 from typing import Any
 
 import sdl2
 import sdl2.ext
 import sdl2.sdlttf as sdlttf
-from ctypes import byref as _byref
 
 from ..builtin import Color, Rect, Tone
 from ..ruby.metaprogramming import RubyClassMeta, RubyObject
 from . import _state
 from .font import Font, _make_callable
-from engine.debug_stub import stub_log
-
 
 _creation_seq: int = 0
 
@@ -180,7 +178,7 @@ class Viewport:
                 self._flash_color = None
                 self._flash_hide = False
 
-    def __call__(self, *a: Any, **k: Any) -> "Viewport":
+    def __call__(self, *a: Any, **k: Any) -> Viewport:
         """Return self so transpiled ``sprite.viewport()`` works without wrapping."""
         return self
 
@@ -239,7 +237,7 @@ class Bitmap:
 
         return _remap_bang_is(self, name)
 
-    def __call__(self, *a: Any, **k: Any) -> "Bitmap":
+    def __call__(self, *a: Any, **k: Any) -> Bitmap:
         """Return self so transpiled ``sprite.bitmap()`` works without wrapping."""
         return self
 
@@ -252,6 +250,7 @@ class Bitmap:
         then as loose files in the game directory.
         """
         import os
+
         from engine.rgss import archive
 
         _, ext = os.path.splitext(path)
@@ -301,7 +300,7 @@ class Bitmap:
         """Ruby ``disposed?`` — True if the bitmap has been freed."""
         return self._sdl_surface is None
 
-    def dup(self) -> "Bitmap":
+    def dup(self) -> Bitmap:
         """Ruby ``Bitmap#dup`` — return a copy of this bitmap with its own surface."""
         w = max(1, self.width())
         h = max(1, self.height())
@@ -310,7 +309,7 @@ class Bitmap:
             sdl2.SDL_BlitSurface(self._sdl_surface, None, copy_bmp._sdl_surface, None)
         return copy_bmp
 
-    def clone(self) -> "Bitmap":
+    def clone(self) -> Bitmap:
         """Ruby ``Bitmap#clone`` — alias for ``dup``."""
         return self.dup()
 
@@ -905,7 +904,7 @@ class Renderable(RubyObject, metaclass=RubyClassMeta):
         """Draw this element. Override in subclasses."""
         pass
 
-    def __call__(self, *a: Any, **k: Any) -> "Renderable":
+    def __call__(self, *a: Any, **k: Any) -> Renderable:
         """Return self so transpiled attribute reads returning a Renderable work."""
         return self
 
@@ -1385,7 +1384,7 @@ class Plane(Renderable):
 class _TilemapUpperLayer(Renderable):
     """Companion renderable at ``z = 200`` that draws star-priority (`0x0010`) overhead tiles."""
 
-    def __init__(self, owner: "Tilemap", viewport: Viewport | None = None) -> None:
+    def __init__(self, owner: Tilemap, viewport: Viewport | None = None) -> None:
         super().__init__(viewport)
         self._owner = owner
         self._rgss_z = 200
@@ -1767,10 +1766,6 @@ class Tilemap(Renderable):
         vh = int((vp._rgss_rect.height if vp else Graphics.height()) / zoom)
         ox = int(self._rgss_ox)
         oy = int(self._rgss_oy)
-
-        # RGSS3 wraps horizontal/vertical map scrolling when ox/oy exceed bounds or go negative
-        map_w_px = mw * 32
-        map_h_px = mh * 32
         sdlr = renderer.sdlrenderer
 
         for cpx, cpy, cw_px, ch_px, tex in chunks:
@@ -2284,12 +2279,12 @@ class Window(Renderable):
         """Ruby ``Window#close?``."""
         return self._rgss_openness <= 0
 
-    def activate(self) -> "Window":
+    def activate(self) -> Window:
         """Ruby ``Window#activate``."""
         self._rgss_active = True
         return self
 
-    def deactivate(self) -> "Window":
+    def deactivate(self) -> Window:
         """Ruby ``Window#deactivate``."""
         self._rgss_active = False
         return self

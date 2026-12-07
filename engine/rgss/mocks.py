@@ -6,12 +6,14 @@ don't crash."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from engine.debug_stub import stub_log
 from engine.ruby.macros import attr_accessor
 from engine.ruby.metaprogramming import RubyClassMeta, RubyObject, _classmethod
-from engine.win32 import Win32API
+
+if TYPE_CHECKING:
+    from engine.ruby.rb_time import Time
 
 
 class Sound(RubyObject):
@@ -222,17 +224,17 @@ class Thread:
     executes the block synchronously in the current thread.
     """
 
-    _current: "Thread | None" = None
+    _current: Thread | None = None
 
     @classmethod
-    def current(cls) -> "Thread":
+    def current(cls) -> Thread:
         """Ruby ``Thread.current`` — returns a singleton mock thread."""
         if cls._current is None:
             cls._current = Thread()
         return cls._current
 
     @staticmethod
-    def new(*args: Any, **kwargs: Any) -> "Thread":
+    def new(*args: Any, **kwargs: Any) -> Thread:
         """Ruby ``Thread.new`` — execute synchronously, return mock thread."""
         return Thread()
 
@@ -408,7 +410,7 @@ class File(metaclass=RubyClassMeta):
         return os.path.normpath(p)
 
     @staticmethod
-    def mtime(filename: str) -> "Time":
+    def mtime(filename: str) -> Time:
         """Ruby ``File.mtime(path)`` — modification time as a ``Time``.
 
         Raises ``OSError`` for missing files (Ruby raises ``Errno::ENOENT``)
@@ -539,17 +541,17 @@ class File(metaclass=RubyClassMeta):
 
     closed = closed_is
 
-    def flush(self) -> "File":
+    def flush(self) -> File:
         fp = getattr(self, "_fp", None)
         if fp is not None and not fp.closed:
             fp.flush()
         return self
 
-    def binmode(self) -> "File":
+    def binmode(self) -> File:
         """Binmode — return self."""
         return self
 
-    def __enter__(self) -> "File":
+    def __enter__(self) -> File:
         return self
 
     def __exit__(self, *exc: Any) -> None:
@@ -642,7 +644,7 @@ class RPG:
     class BGM(AudioFile):
         """Background music. ``play`` calls ``Audio.bgm_play``."""
 
-        _last: "RPG.BGM | None" = None
+        _last: RPG.BGM | None = None
         _pos: int = 0
         attr_accessor("pos")
 
@@ -672,13 +674,13 @@ class RPG:
             cls._last = RPG.BGM()
 
         @classmethod
-        def last(cls) -> "RPG.BGM":
+        def last(cls) -> RPG.BGM:
             if cls._last is None:
                 cls._last = RPG.BGM()
             cls._last._pos = Audio.bgm_pos()
             return cls._last
 
-        def clone(self) -> "RPG.BGM":
+        def clone(self) -> RPG.BGM:
             c = RPG.BGM(self._name, self._volume, self._pitch)
             c._pos = self._pos
             return c
@@ -686,7 +688,7 @@ class RPG:
     class BGS(AudioFile):
         """Background sound. ``play`` calls ``Audio.bgs_play``."""
 
-        _last: "RPG.BGS | None" = None
+        _last: RPG.BGS | None = None
         _pos: int = 0
         attr_accessor("pos")
 
@@ -716,13 +718,13 @@ class RPG:
             cls._last = RPG.BGS()
 
         @classmethod
-        def last(cls) -> "RPG.BGS":
+        def last(cls) -> RPG.BGS:
             if cls._last is None:
                 cls._last = RPG.BGS()
             cls._last._pos = Audio.bgs_pos()
             return cls._last
 
-        def clone(self) -> "RPG.BGS":
+        def clone(self) -> RPG.BGS:
             c = RPG.BGS(self._name, self._volume, self._pitch)
             c._pos = self._pos
             return c
@@ -769,6 +771,6 @@ class RPG:
 # after ``class RPG:`` is fully defined, so ``register`` can setattr on it.
 # Importing ``rpg`` here (rather than at module top) avoids a cycle: ``rpg``
 # imports only ``engine.ruby.*``, never ``mocks``.
-from . import rpg as _rpg_data
+from . import rpg as _rpg_data  # noqa: E402
 
 _rpg_data.register(RPG)

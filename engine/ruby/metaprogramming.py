@@ -11,7 +11,6 @@ from __future__ import annotations
 import sys
 from typing import Any
 
-
 _OBJECT_INCLUDED_MODULES: list[type] = []
 
 
@@ -101,10 +100,6 @@ class _KernelMethod:
 
     def __ge__(self, other: Any) -> bool:
         return bool(self._eval0() >= other)
-
-    def __bool__(self) -> bool:
-        val = self._eval0()
-        return val is not None and val is not False
 
     def __int__(self) -> int:
         return int(self._eval0())
@@ -217,7 +212,7 @@ def _reopen_class(new_cls: type, base_cls: type) -> type:
         if new_bases_to_add:
             try:
                 base_cls.__bases__ = tuple(new_bases_to_add) + base_cls.__bases__
-            except TypeError as e:
+            except TypeError:
                 # MRO conflict — fall back to copying constants from the
                 # included modules directly onto base_cls. This preserves
                 # constant access (self.CONST) without MRO issues.
@@ -295,7 +290,7 @@ class _classmethod(classmethod):
 
     def __new__(cls, func: Any = None, *, prior: Any = None) -> Any:
         if func is None:
-            def _decorator(real_func: Any) -> "_classmethod":
+            def _decorator(real_func: Any) -> _classmethod:
                 inst = super(_classmethod, cls).__new__(cls, real_func)
                 inst.__init__(real_func, prior=prior)
                 return inst
@@ -333,6 +328,7 @@ class Enumerable:
 
     def _to_array(self) -> Any:
         from engine.core.block_iter import BreakFromBlock, NextFromBlock
+
         from .array import Array
 
         acc: list[Any] = []
@@ -589,7 +585,7 @@ class _RubyMethod:
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         return self._fn(*args, **kwargs)
 
-    def to_proc(self) -> "_RubyMethod":
+    def to_proc(self) -> _RubyMethod:
         return self
 
     def __getitem__(self, *args: Any) -> Any:
@@ -859,7 +855,7 @@ class RubyObject(metaclass=RubyClassMeta):
         # Fallback: remap foo_is/foo_bang → foo (Ruby ?/! suffixes).
         return _remap_bang_is(self, name)
 
-    def __call__(self, *args: Any, **kwargs: Any) -> "RubyObject":
+    def __call__(self, *args: Any, **kwargs: Any) -> RubyObject:
         """Make instances callable, returning self.
 
         The transpiler adds ``()`` to every attribute read (``obj.attr`` →
@@ -939,18 +935,18 @@ class RubyObject(metaclass=RubyClassMeta):
         """Ruby ``Object#inspect`` — debug representation."""
         return repr(self)
 
-    def dup(self) -> "RubyObject":
+    def dup(self) -> RubyObject:
         """Ruby ``Object#dup`` — shallow copy."""
         import copy
 
         return copy.copy(self)
 
-    def clone(self) -> "RubyObject":
+    def clone(self) -> RubyObject:
         """Ruby ``Object#clone`` — shallow copy (same as dup here)."""
         return self.dup()
 
     @_dual_method
-    def freeze(self) -> "RubyObject":
+    def freeze(self) -> RubyObject:
         """Ruby ``Object#freeze`` — no-op (Python has no freeze)."""
         return self
 
@@ -960,12 +956,12 @@ class RubyObject(metaclass=RubyClassMeta):
         return False
 
     @_dual_method
-    def untaint(self) -> "RubyObject":
+    def untaint(self) -> RubyObject:
         """Ruby ``Object#untaint`` — no-op returning self."""
         return self
 
     @_dual_method
-    def taint(self) -> "RubyObject":
+    def taint(self) -> RubyObject:
         """Ruby ``Object#taint`` — no-op returning self."""
         return self
 

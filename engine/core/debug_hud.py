@@ -8,12 +8,12 @@ graph directly on the SDL2 backbuffer.
 
 from __future__ import annotations
 
-from collections import deque
 import ctypes
 import os
 import subprocess
 import sys
 import time
+from collections import deque
 from typing import Any
 
 import sdl2
@@ -176,7 +176,6 @@ def _collect_lines() -> list[tuple[str, tuple[int, int, int]]]:
     """Gather F3 telemetry lines with RGB colors."""
     from engine import mods
     from engine.core import _state
-    from engine.core.graphics import Graphics
     from engine.core.renderables import Sprite, Tilemap, Viewport, Window
     from engine.mods.runtime import get_map_zoom, is_turbo_active
     from engine.ruby import g

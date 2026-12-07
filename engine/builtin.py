@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Any, overload
 
-
 _callable_class_cache: dict[type, type] = {}
 
 
@@ -70,7 +69,7 @@ class _AttrMixin:
         try:
             return _make_callable(object.__getattribute__(self, "_" + name))
         except AttributeError:
-            raise AttributeError(name)
+            raise AttributeError(name) from None
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name.startswith("_"):
@@ -259,7 +258,7 @@ class Table:
         idx = self._checked_index(key)
         return None if idx is None else self.data[idx]
 
-    def __call__(self, *a: Any, **k: Any) -> "Table":
+    def __call__(self, *a: Any, **k: Any) -> Table:
         """Return self — makes ``Table`` callable so ``_make_callable`` passes
         it through unchanged (transpiled code calls ``obj.data()``)."""
         return self
@@ -292,7 +291,7 @@ class Table:
                 for k in range(min(z, old_z)):
                     self[i, j, k] = old_data[i + j * old_x + k * old_x * old_y]
 
-    def clone(self) -> "Table":
+    def clone(self) -> Table:
         """Ruby ``Object#clone`` / ``dup`` — return an independent copy of the Table."""
         t = Table(self.xsize, self.ysize, self.zsize)
         t.data = list(self.data)

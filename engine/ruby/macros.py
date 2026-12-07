@@ -149,7 +149,7 @@ def attr(*args: Any) -> None:
         _install_in_caller(_attr_names(args), reader=True, writer=False)
 
 
-def _instance_methods(cls: type, include_inherited: bool = True) -> "Array":
+def _instance_methods(cls: type, include_inherited: bool = True) -> Array:
     """Ruby ``Module#instance_methods`` — returns an Array of method-name strings.
 
     With ``include_inherited=False``, only methods defined directly on *cls*
@@ -258,6 +258,7 @@ class _ModuleFunctionApplier:
 
     def __set_name__(self, owner: type, name: str) -> None:
         import types
+
         from .metaprogramming import _classmethod
 
         for k, v in list(vars(owner).items()):

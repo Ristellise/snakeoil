@@ -16,12 +16,13 @@ import os
 import sys
 import threading
 import unittest
+from typing import Any
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 
-from engine.transpiler import SnakeOilTranspiler
 import engine.ruby as ruby
+from engine.transpiler import SnakeOilTranspiler
 
 
 def transpile(src: str) -> str:
@@ -31,8 +32,9 @@ def transpile(src: str) -> str:
 
 def exec_namespace() -> dict:
     """Minimal namespace for executing transpiled snippets (no SDL/game)."""
-    from engine.core import block_iter
     import types as _types
+
+    from engine.core import block_iter
 
     _RGSS = _types.SimpleNamespace(
         each=block_iter.each,
@@ -664,7 +666,8 @@ class RpgPhase2AndFileIO(unittest.TestCase):
     def test_rpg_phase2_file_open_and_instance_eval(self) -> None:
         import os
         import tempfile
-        from engine.rgss import File, RPG
+
+        from engine.rgss import RPG, File
         from engine.rgss import rpg as _rpg_data
         from engine.ruby import Marshal
 
@@ -900,7 +903,9 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         import os
         import tempfile
         import types
+
         import sdl2
+
         from engine.core.input import Input
         from engine.ruby.functions import rand, set_initial_seed
         from engine.tas import TASPlayer
@@ -982,7 +987,7 @@ class RpgPhase2AndFileIO(unittest.TestCase):
     def test_ruby19_compat_fixes(self) -> None:
         from engine.builtin import Table
         from engine.core.font import Font
-        from engine.ruby import RUBY_PLATFORM, RUBY_VERSION, _DeferredSelfNew, RubyString
+        from engine.ruby import RUBY_PLATFORM, RUBY_VERSION, RubyString, _DeferredSelfNew
         from engine.ruby._globals import g
 
         # 1. Regex non-match clears $1..$9 (prevents infinite `loop { s = s.sub(...) ; break unless $1 }`)
@@ -1239,6 +1244,7 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         import io
         import tarfile
         import tempfile
+
         from engine.rgss.functions import _make_callable, load_crash_state
         from engine.ruby import Marshal, g
 
@@ -1297,7 +1303,8 @@ class RpgPhase2AndFileIO(unittest.TestCase):
         # 12. Relative saves route into <game_dir>/.snakeoil/saves without
         # touching original <game_dir>/Save*.rvdata2 or repo cwd
         from engine.rgss import archive as _arch
-        from engine.rgss.mocks import Dir as _Dir, File as _File
+        from engine.rgss.mocks import Dir as _Dir
+        from engine.rgss.mocks import File as _File
 
         prev_game_dir = _arch._game_dir
         with tempfile.TemporaryDirectory() as gdir:
@@ -1327,7 +1334,9 @@ class RpgPhase2AndFileIO(unittest.TestCase):
                 _arch._game_dir = prev_game_dir
 
         # 13. Sprite#flash and Viewport#flash (color decay + nil hide)
-        from engine.core.renderables import Color as _Color, Sprite as _Sprite, Viewport as _Viewport
+        from engine.core.renderables import Color as _Color
+        from engine.core.renderables import Sprite as _Sprite
+        from engine.core.renderables import Viewport as _Viewport
 
         vp = _Viewport(0, 0, 320, 240)
         sp = _Sprite(vp)

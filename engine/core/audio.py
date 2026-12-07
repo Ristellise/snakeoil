@@ -17,10 +17,10 @@ output so the game doesn't blast at full volume.
 
 from __future__ import annotations
 
+import ctypes
 import os
 from typing import Any
 
-import ctypes
 import sdl2
 from sdl2 import sdlmixer as _mix
 
@@ -521,7 +521,7 @@ def se_play(name: str, volume: int = 80, pitch: int = 100) -> None:
     vol = _scale_volume(volume)
     _mix.Mix_VolumeChunk(chunk, vol)
     # Play on first free SE channel (>= _SE_CHANNEL_START).
-    channel = _mix.Mix_PlayChannel(-1, chunk, 0)
+    _mix.Mix_PlayChannel(-1, chunk, 0)
 
 
 def se_stop() -> None:

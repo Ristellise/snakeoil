@@ -39,12 +39,12 @@ class Time(RubyObject):
     # --- class methods ---
 
     @classmethod
-    def now(cls) -> "Time":
+    def now(cls) -> Time:
         """Ruby ``Time.now`` — the current local time."""
         return cls(_time.time())
 
     @classmethod
-    def at(cls, epoch: Any) -> "Time":
+    def at(cls, epoch: Any) -> Time:
         """Ruby ``Time.at(seconds)`` — a Time at the given epoch (local)."""
         return cls(float(epoch))
 
@@ -105,7 +105,7 @@ class Time(RubyObject):
 
     # --- arithmetic ---
 
-    def __add__(self, other: Any) -> "Time":
+    def __add__(self, other: Any) -> Time:
         # Time + numeric -> Time (later by other seconds).
         if isinstance(other, Time):
             return NotImplemented

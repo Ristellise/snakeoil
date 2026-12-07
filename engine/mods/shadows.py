@@ -12,7 +12,6 @@ props and wading characters don't get foot shadows.
 from __future__ import annotations
 
 import ctypes
-import math
 from typing import Any
 
 import sdl2

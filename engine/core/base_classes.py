@@ -7,10 +7,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..ruby.metaprogramming import RubyObject
 from .graphics import Graphics
 from .input import Input
 from .renderables import Bitmap, Sprite, Window
-from ..ruby.metaprogramming import RubyObject
 
 
 class Scene_Base(RubyObject):

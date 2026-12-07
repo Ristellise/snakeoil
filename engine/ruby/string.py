@@ -107,11 +107,11 @@ class RubyString(UserString):
         m = re.match(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", s)
         return float(m.group(0)) if m else 0.0
 
-    def to_s(self) -> "RubyString":
+    def to_s(self) -> RubyString:
         """Ruby ``to_s`` — returns self."""
         return self
 
-    def to_str(self) -> "RubyString":
+    def to_str(self) -> RubyString:
         """Ruby ``to_str`` — returns self."""
         return self
 
@@ -119,7 +119,7 @@ class RubyString(UserString):
         """Ruby ``to_sym`` — returns the string as a symbol (plain str here)."""
         return self.data
 
-    def chr(self) -> "RubyString":
+    def chr(self) -> RubyString:
         """Ruby ``chr`` — the first character as a string."""
         return RubyString(self.data[0]) if self.data else RubyString("")
 
@@ -141,7 +141,7 @@ class RubyString(UserString):
         """Ruby ``empty?`` — True if the string has length 0."""
         return len(self.data) == 0
 
-    def clear(self) -> "RubyString":
+    def clear(self) -> RubyString:
         """Ruby ``String#clear`` — empty self in place, return self."""
         self.data = ""
         return self
@@ -212,37 +212,37 @@ class RubyString(UserString):
 
     # --- case ---
 
-    def upcase(self) -> "RubyString":
+    def upcase(self) -> RubyString:
         """Ruby ``upcase`` — uppercase copy."""
         return RubyString(self.data.upper())
 
-    def downcase(self) -> "RubyString":
+    def downcase(self) -> RubyString:
         """Ruby ``downcase`` — lowercase copy."""
         return RubyString(self.data.lower())
 
-    def capitalize(self) -> "RubyString":
+    def capitalize(self) -> RubyString:
         """Ruby ``capitalize`` — first char upper, rest lower."""
         return RubyString(self.data.capitalize())
 
-    def swapcase(self) -> "RubyString":
+    def swapcase(self) -> RubyString:
         """Ruby ``swapcase`` — swap case of all chars."""
         return RubyString(self.data.swapcase())
 
     # --- strip ---
 
-    def strip(self) -> "RubyString":
+    def strip(self) -> RubyString:
         """Ruby ``strip`` — remove leading/trailing whitespace."""
         return RubyString(self.data.strip())
 
-    def lstrip(self) -> "RubyString":
+    def lstrip(self) -> RubyString:
         """Ruby ``lstrip`` — remove leading whitespace."""
         return RubyString(self.data.lstrip())
 
-    def rstrip(self) -> "RubyString":
+    def rstrip(self) -> RubyString:
         """Ruby ``rstrip`` — remove trailing whitespace."""
         return RubyString(self.data.rstrip())
 
-    def chomp(self, sep: str | None = None) -> "RubyString":
+    def chomp(self, sep: str | None = None) -> RubyString:
         """Ruby ``chomp`` — remove trailing record separator (\\n, \\r, or \\r\\n)."""
         if sep is None:
             if self.data.endswith("\r\n"):
@@ -252,17 +252,17 @@ class RubyString(UserString):
             return self
         return RubyString(self.data[: -len(sep)]) if self.data.endswith(sep) else self
 
-    def chop(self) -> "RubyString":
+    def chop(self) -> RubyString:
         """Ruby ``chop`` — remove the last character."""
         return RubyString(self.data[:-1]) if self.data else self
 
     # --- transformation ---
 
-    def reverse(self) -> "RubyString":
+    def reverse(self) -> RubyString:
         """Ruby ``reverse`` — reversed copy."""
         return RubyString(self.data[::-1])
 
-    def replace(self, other: Any) -> "RubyString":
+    def replace(self, other: Any) -> RubyString:
         """Ruby ``replace`` — replace self's content with *other* in place.
 
         Returns self (unlike Python ``str.replace``).
@@ -270,7 +270,7 @@ class RubyString(UserString):
         self.data = other.data if isinstance(other, UserString) else str(other)
         return self
 
-    def insert(self, index: int, other: Any) -> "RubyString":
+    def insert(self, index: int, other: Any) -> RubyString:
         """Ruby ``insert`` — insert *other* at *index* (negative = from end). Mutates."""
         s = self.data
         if index < 0:
@@ -279,7 +279,7 @@ class RubyString(UserString):
         self.data = s[:index] + ins + s[index:]
         return self
 
-    def delete(self, *sets: Any) -> "RubyString":
+    def delete(self, *sets: Any) -> RubyString:
         """Ruby ``delete`` — remove chars in the intersection of given char-sets."""
         if not sets:
             return self
@@ -288,17 +288,17 @@ class RubyString(UserString):
             chars &= set(self._cs(s))
         return RubyString("".join(c for c in self.data if c not in chars))
 
-    def delete_prefix(self, prefix: Any) -> "RubyString":
+    def delete_prefix(self, prefix: Any) -> RubyString:
         """Ruby ``delete_prefix`` — remove *prefix* if present."""
         p = prefix.data if isinstance(prefix, UserString) else str(prefix)
         return RubyString(self.data[len(p):]) if self.data.startswith(p) else self
 
-    def delete_suffix(self, suffix: Any) -> "RubyString":
+    def delete_suffix(self, suffix: Any) -> RubyString:
         """Ruby ``delete_suffix`` — remove *suffix* if present."""
         s = suffix.data if isinstance(suffix, UserString) else str(suffix)
         return RubyString(self.data[: -len(s)]) if s and self.data.endswith(s) else self
 
-    def squeeze(self, *sets: Any) -> "RubyString":
+    def squeeze(self, *sets: Any) -> RubyString:
         """Ruby ``squeeze`` — collapse runs of identical chars.
 
         With char-set args, only squeezes chars in the intersection of the sets.
@@ -318,7 +318,7 @@ class RubyString(UserString):
             prev = c
         return RubyString("".join(out))
 
-    def tr(self, from_str: Any, to_str: Any) -> "RubyString":
+    def tr(self, from_str: Any, to_str: Any) -> RubyString:
         """Ruby ``tr`` — character translation with a-z style ranges.
 
         Supports ``^`` negation (translate chars NOT in from_str) and
@@ -353,24 +353,24 @@ class RubyString(UserString):
             )
         return RubyString("".join(table.get(c, c) for c in self.data))
 
-    def center(self, width: int, padstr: Any = " ") -> "RubyString":
+    def center(self, width: int, padstr: Any = " ") -> RubyString:
         """Ruby ``center`` — center self in a field of *width*, padded with *padstr*."""
         p = padstr.data if isinstance(padstr, UserString) else str(padstr)
         return RubyString(self.data.center(width, p[0] if p else " "))
 
-    def ljust(self, width: int, padstr: Any = " ") -> "RubyString":
+    def ljust(self, width: int, padstr: Any = " ") -> RubyString:
         """Ruby ``ljust`` — left-justify self in a field of *width*."""
         p = padstr.data if isinstance(padstr, UserString) else str(padstr)
         return RubyString(self.data.ljust(width, p[0] if p else " "))
 
-    def rjust(self, width: int, padstr: Any = " ") -> "RubyString":
+    def rjust(self, width: int, padstr: Any = " ") -> RubyString:
         """Ruby ``rjust`` — right-justify self in a field of *width*."""
         p = padstr.data if isinstance(padstr, UserString) else str(padstr)
         return RubyString(self.data.rjust(width, p[0] if p else " "))
 
     # --- splitting / slicing ---
 
-    def split(self, sep: Any = None, limit: int | None = None) -> "Array":
+    def split(self, sep: Any = None, limit: int | None = None) -> Array:
         """Ruby ``split`` — split into an Array of RubyStrings.
 
         With ``sep=None`` or ``" "``, splits on whitespace. If *sep* is a
@@ -392,21 +392,21 @@ class RubyString(UserString):
                 parts = re.split(sepstr, self.data)
         return Array([RubyString(p) for p in parts])
 
-    def chars(self) -> "Array":
+    def chars(self) -> Array:
         """Ruby ``chars`` — Array of single-character RubyStrings."""
         return Array([RubyString(c) for c in self.data])
 
-    def bytes(self) -> "Array":
+    def bytes(self) -> Array:
         """Ruby ``bytes`` — Array of integer byte values (UTF-8)."""
         return Array(list(self.data.encode("utf-8")))
 
-    def lines(self, sep: str | None = None) -> "Array":
+    def lines(self, sep: str | None = None) -> Array:
         """Ruby ``lines`` — Array of line strings (split on *sep*, default \\n)."""
         if sep is None:
             sep = "\n"
         return Array([RubyString(s) for s in self.data.split(sep)])
 
-    def each_char(self, func: Any = None) -> "RubyString":
+    def each_char(self, func: Any = None) -> RubyString:
         """Ruby ``each_char`` — call *func* with each char. Returns self."""
         if func:
             from ..core.block_iter import BreakFromBlock, NextFromBlock
@@ -420,7 +420,7 @@ class RubyString(UserString):
                     return brk.value
         return self
 
-    def each_byte(self, func: Any = None) -> "RubyString":
+    def each_byte(self, func: Any = None) -> RubyString:
         """Ruby ``each_byte`` — call *func* with each byte (UTF-8). Returns self."""
         if func:
             from ..core.block_iter import BreakFromBlock, NextFromBlock
@@ -434,7 +434,7 @@ class RubyString(UserString):
                     return brk.value
         return self
 
-    def each_line(self, func: Any = None, sep: str | None = None) -> "RubyString":
+    def each_line(self, func: Any = None, sep: str | None = None) -> RubyString:
         """Ruby ``each_line`` — call *func* with each line. Returns self."""
         if func:
             from ..core.block_iter import BreakFromBlock, NextFromBlock
@@ -450,7 +450,7 @@ class RubyString(UserString):
 
     each = each_line
 
-    def slice(self, *args: Any) -> "RubyString | None":
+    def slice(self, *args: Any) -> RubyString | None:
         """Ruby ``slice`` / ``[]`` — extract a substring (non-mutating).
 
         Forms: ``slice(int)``, ``slice(int, len)``, ``slice(range)``,
@@ -459,7 +459,7 @@ class RubyString(UserString):
         return self._slice(self.data, args)
 
     @staticmethod
-    def _slice(data: str, args: tuple) -> "RubyString | None":
+    def _slice(data: str, args: tuple) -> RubyString | None:
         """Shared slicing logic for ``slice`` and ``slice!`` (on a str)."""
         if len(args) == 1:
             a = args[0]
@@ -492,7 +492,7 @@ class RubyString(UserString):
             return RubyString(data[start:start + length])
         return None
 
-    def __getitem__(self, key: int | slice | tuple) -> "RubyString | None":
+    def __getitem__(self, key: int | slice | tuple) -> RubyString | None:
         """Index access — returns RubyString or nil (not IndexError).
 
         Supports Ruby's two-arg form ``str[start, length]`` via a tuple key
@@ -598,17 +598,17 @@ class RubyString(UserString):
 
         return rx.sub(_scb, self.data, count=count), matched
 
-    def gsub(self, pattern: Any, replacement: Any = None, *rest: Any) -> "RubyString":
+    def gsub(self, pattern: Any, replacement: Any = None, *rest: Any) -> RubyString:
         """Ruby ``gsub`` — replace all matches of *pattern* (non-mutating)."""
         new, _ = self._sub_impl(pattern, replacement, 0)
         return RubyString(new)
 
-    def sub(self, pattern: Any, replacement: Any = None, *rest: Any) -> "RubyString":
+    def sub(self, pattern: Any, replacement: Any = None, *rest: Any) -> RubyString:
         """Ruby ``sub`` — replace first match of *pattern* (non-mutating)."""
         new, _ = self._sub_impl(pattern, replacement, 1)
         return RubyString(new)
 
-    def scan(self, pattern: Any, block: Any = None) -> "Array | RubyString":
+    def scan(self, pattern: Any, block: Any = None) -> Array | RubyString:
         """Ruby ``scan(pattern)`` / ``scan(pattern) { |m| ... }``.
 
         Without a block: returns an Array of matches (strings, or Arrays of
@@ -674,7 +674,7 @@ class RubyString(UserString):
 
     # --- in-place (!) methods — genuine collisions, explicit _bang defs ---
 
-    def slice_bang(self, *args: Any) -> "RubyString | None":
+    def slice_bang(self, *args: Any) -> RubyString | None:
         """Ruby ``slice!`` — remove a slice in place, return the removed part.
 
         Mutates self. Returns nil if nothing was removed (out of bounds / no match).
@@ -724,7 +724,7 @@ class RubyString(UserString):
 
     def gsub_bang(
         self, pattern: Any, replacement: Any = None, *rest: Any
-    ) -> "RubyString | None":
+    ) -> RubyString | None:
         """Ruby ``gsub!`` — replace all matches in place. Returns self, or nil if no change."""
         new, matched = self._sub_impl(pattern, replacement, 0)
         if not matched:
@@ -734,7 +734,7 @@ class RubyString(UserString):
 
     def sub_bang(
         self, pattern: Any, replacement: Any = None, *rest: Any
-    ) -> "RubyString | None":
+    ) -> RubyString | None:
         """Ruby ``sub!`` — replace first match in place. Returns self, or nil if no change."""
         new, matched = self._sub_impl(pattern, replacement, 1)
         if not matched:
@@ -742,7 +742,7 @@ class RubyString(UserString):
         self.data = new
         return self
 
-    def delete_bang(self, *sets: Any) -> "RubyString | None":
+    def delete_bang(self, *sets: Any) -> RubyString | None:
         """Ruby ``delete!`` — remove chars in place. Returns self, or nil if no change."""
         if not sets:
             return None
@@ -755,12 +755,12 @@ class RubyString(UserString):
         self.data = new
         return self
 
-    def reverse_bang(self) -> "RubyString":
+    def reverse_bang(self) -> RubyString:
         """Ruby ``reverse!`` — reverse self in place. Returns self."""
         self.data = self.data[::-1]
         return self
 
-    def chomp_bang(self, sep: str | None = None) -> "RubyString | None":
+    def chomp_bang(self, sep: str | None = None) -> RubyString | None:
         """Ruby ``chomp!`` — remove trailing separator in place. Returns self, or nil if no change."""
         old = self.data
         if sep is None:
@@ -772,14 +772,14 @@ class RubyString(UserString):
             self.data = old[: -len(sep)]
         return self if self.data != old else None
 
-    def chop_bang(self) -> "RubyString | None":
+    def chop_bang(self) -> RubyString | None:
         """Ruby ``chop!`` — remove last char in place. Returns self, or nil if empty."""
         if not self.data:
             return None
         self.data = self.data[:-1]
         return self
 
-    def strip_bang(self) -> "RubyString | None":
+    def strip_bang(self) -> RubyString | None:
         """Ruby ``strip!`` — strip whitespace in place. Returns self, or nil if no change."""
         new = self.data.strip()
         if new == self.data:
@@ -787,7 +787,7 @@ class RubyString(UserString):
         self.data = new
         return self
 
-    def lstrip_bang(self) -> "RubyString | None":
+    def lstrip_bang(self) -> RubyString | None:
         """Ruby ``lstrip!`` — lstrip in place. Returns self, or nil if no change."""
         new = self.data.lstrip()
         if new == self.data:
@@ -795,7 +795,7 @@ class RubyString(UserString):
         self.data = new
         return self
 
-    def rstrip_bang(self) -> "RubyString | None":
+    def rstrip_bang(self) -> RubyString | None:
         """Ruby ``rstrip!`` — rstrip in place. Returns self, or nil if no change."""
         new = self.data.rstrip()
         if new == self.data:
@@ -803,7 +803,7 @@ class RubyString(UserString):
         self.data = new
         return self
 
-    def upcase_bang(self) -> "RubyString | None":
+    def upcase_bang(self) -> RubyString | None:
         """Ruby ``upcase!`` — uppercase in place. Returns self, or nil if no change."""
         new = self.data.upper()
         if new == self.data:
@@ -811,7 +811,7 @@ class RubyString(UserString):
         self.data = new
         return self
 
-    def downcase_bang(self) -> "RubyString | None":
+    def downcase_bang(self) -> RubyString | None:
         """Ruby ``downcase!`` — lowercase in place. Returns self, or nil if no change."""
         new = self.data.lower()
         if new == self.data:
@@ -819,7 +819,7 @@ class RubyString(UserString):
         self.data = new
         return self
 
-    def capitalize_bang(self) -> "RubyString | None":
+    def capitalize_bang(self) -> RubyString | None:
         """Ruby ``capitalize!`` — capitalize in place. Returns self, or nil if no change."""
         new = self.data.capitalize()
         if new == self.data:
@@ -827,7 +827,7 @@ class RubyString(UserString):
         self.data = new
         return self
 
-    def swapcase_bang(self) -> "RubyString | None":
+    def swapcase_bang(self) -> RubyString | None:
         """Ruby ``swapcase!`` — swapcase in place. Returns self, or nil if no change."""
         new = self.data.swapcase()
         if new == self.data:
@@ -835,7 +835,7 @@ class RubyString(UserString):
         self.data = new
         return self
 
-    def squeeze_bang(self, *sets: Any) -> "RubyString | None":
+    def squeeze_bang(self, *sets: Any) -> RubyString | None:
         """Ruby ``squeeze!`` — squeeze runs in place. Returns self, or nil if no change."""
         if sets:
             allowed: set[str] | None = set()
@@ -856,7 +856,7 @@ class RubyString(UserString):
         self.data = new
         return self
 
-    def tr_bang(self, from_str: Any, to_str: Any) -> "RubyString | None":
+    def tr_bang(self, from_str: Any, to_str: Any) -> RubyString | None:
         """Ruby ``tr!`` — translate chars in place. Returns self, or nil if no change."""
         new = self.tr(from_str, to_str)
         if new.data == self.data:
@@ -866,30 +866,30 @@ class RubyString(UserString):
 
     # --- operators (return RubyString; << mutates) ---
 
-    def __add__(self, other: Any) -> "RubyString":
+    def __add__(self, other: Any) -> RubyString:
         o = other.data if isinstance(other, UserString) else str(other)
         return RubyString(self.data + o)
 
-    def __radd__(self, other: Any) -> "RubyString":
+    def __radd__(self, other: Any) -> RubyString:
         o = other.data if isinstance(other, UserString) else str(other)
         return RubyString(o + self.data)
 
-    def __mul__(self, n: int) -> "RubyString":
+    def __mul__(self, n: int) -> RubyString:
         return RubyString(self.data * n)
 
-    def __lshift__(self, other: Any) -> "RubyString":
+    def __lshift__(self, other: Any) -> RubyString:
         """Ruby ``<<`` — append *other* in place, return self."""
         o = other.data if isinstance(other, UserString) else str(other)
         self.data = self.data + o
         return self
 
-    def concat(self, other: Any) -> "RubyString":
+    def concat(self, other: Any) -> RubyString:
         """Ruby ``String#concat`` — append *other* in place, return self."""
         o = other.data if isinstance(other, UserString) else str(other)
         self.data = self.data + o
         return self
 
-    def __mod__(self, args: Any) -> "RubyString":
+    def __mod__(self, args: Any) -> RubyString:
         """Ruby ``%`` — sprintf-style formatting (unpacks Array args, supports ``%N$``)."""
         from .functions import sprintf
 
@@ -897,7 +897,7 @@ class RubyString(UserString):
             return sprintf(self.data, *args)
         return sprintf(self.data, args)
 
-    def __call__(self, *a: Any, **k: Any) -> "RubyString":
+    def __call__(self, *a: Any, **k: Any) -> RubyString:
         """Return self so transpiled ``obj.str_attr()`` returns the live RubyString."""
         return self
 
@@ -914,37 +914,37 @@ class RubyString(UserString):
 
     # --- misc ---
 
-    def dup(self) -> "RubyString":
+    def dup(self) -> RubyString:
         """Ruby ``dup`` — shallow copy."""
         return RubyString(self.data)
 
-    def clone(self) -> "RubyString":
+    def clone(self) -> RubyString:
         """Ruby ``clone`` — shallow copy."""
         return RubyString(self.data)
 
-    def freeze(self) -> "RubyString":
+    def freeze(self) -> RubyString:
         """Ruby ``freeze`` — no-op. Returns self."""
         return self
 
-    def untaint(self) -> "RubyString":
+    def untaint(self) -> RubyString:
         """Ruby ``Object#untaint`` — no-op. Returns self."""
         return self
 
-    def taint(self) -> "RubyString":
+    def taint(self) -> RubyString:
         return self
 
     def tainted(self) -> bool:
         return False
 
-    def inspect(self) -> "RubyString":
+    def inspect(self) -> RubyString:
         """Ruby ``inspect`` — quoted, escaped representation."""
         return RubyString('"' + self.data.replace('"', '\\"') + '"')
 
-    def succ(self) -> "RubyString":
+    def succ(self) -> RubyString:
         """Ruby ``succ`` / ``next`` — successor string (e.g. "a" → "b", "z" → "aa")."""
         return RubyString(self._succ())
 
-    def next(self) -> "RubyString":
+    def next(self) -> RubyString:
         """Ruby ``next`` — alias for succ."""
         return self.succ()
 
@@ -983,11 +983,11 @@ class RubyString(UserString):
         """Ruby ``sum`` — sum of byte values (UTF-8 encoded)."""
         return sum(self.data.encode("utf-8"))
 
-    def encode(self, *args: Any) -> "RubyString":
+    def encode(self, *args: Any) -> RubyString:
         """Ruby ``String#encode`` — return a ``RubyString`` copy."""
         return RubyString(self.data)
 
-    def force_encoding(self, _enc: Any) -> "RubyString":
+    def force_encoding(self, _enc: Any) -> RubyString:
         """Ruby ``String#force_encoding`` — return self."""
         return self
 

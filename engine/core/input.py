@@ -14,10 +14,10 @@ import sys
 from collections import UserString
 from typing import Any
 
-from engine.ruby.metaprogramming import RubyClassMeta
-
 import sdl2
 import sdl2.ext
+
+from engine.ruby.metaprogramming import RubyClassMeta
 
 # Win32 GetAsyncKeyState for OS-level key detection (debug)
 try:

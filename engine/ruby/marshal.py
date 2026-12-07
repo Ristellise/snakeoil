@@ -99,6 +99,7 @@ def _normalize(obj: Any, memo: dict[int, Any]) -> Any:
     # Unpicklable runtime handles (Fiber threads, lambdas/Procs, SDL surfaces/sprites) -> None
     import ctypes
     import types
+
     from ..core.renderables import Bitmap, Plane, Sprite, Tilemap, Viewport, Window
     from .metaprogramming import _RubyMethod
     from .rb_fiber import Fiber

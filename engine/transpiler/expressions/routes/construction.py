@@ -20,8 +20,6 @@ def route_new(ctx: _CallCtx) -> ast.expr | None:
         and sanitize_name(get_text(ctx.receiver)) == "Hash"
         and ctx.block_fn
     ):
-        # Remove the block_fn from args (it was appended last)
-        args = [a for i, a in enumerate(ctx.args) if i < len(ctx.args) - 1] or []
         return ast.Call(
             func=ast.Attribute(
                 value=ctx.recv_expr, attr="new", ctx=ast.Load()

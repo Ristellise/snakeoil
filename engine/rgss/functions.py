@@ -6,12 +6,11 @@ are debug message boxes (printed to stdout here)."""
 
 from __future__ import annotations
 
+import os
 import struct
 from collections.abc import Callable
-from typing import Any
-
-import os
 from io import BytesIO
+from typing import Any
 
 from rubymarshal import classes as _marshal_classes
 from rubymarshal.reader import load as _marshal_load
@@ -118,8 +117,9 @@ def _make_callable(value: Any) -> Any:
     ``type()`` on every call is extremely expensive.
     """
     if callable(value):
-        from engine.ruby.metaprogramming import _RubyMethod
         import types
+
+        from engine.ruby.metaprogramming import _RubyMethod
 
         if isinstance(value, (_RubyMethod, types.FunctionType, types.MethodType)):
             return lambda *a, _v=value, **k: _v
@@ -156,13 +156,26 @@ class _CallableNoneType:
     Behaves like ``None`` in truthiness and comparisons.
     """
 
-    __bool__ = lambda self: False
-    __eq__ = lambda self, other: other is None
-    __ne__ = lambda self, other: other is not None
-    __hash__ = lambda self: hash(None)
-    __repr__ = lambda self: "None"
-    __str__ = lambda self: "None"
-    __call__ = lambda self, *a, **k: self
+    def __bool__(self) -> bool:
+        return False
+
+    def __eq__(self, other: object) -> bool:
+        return other is None
+
+    def __ne__(self, other: object) -> bool:
+        return other is not None
+
+    def __hash__(self) -> int:
+        return hash(None)
+
+    def __repr__(self) -> str:
+        return "None"
+
+    def __str__(self) -> str:
+        return "None"
+
+    def __call__(self, *a: Any, **k: Any) -> _CallableNoneType:
+        return self
 
     def __reduce__(self) -> tuple[Any, tuple[()]]:
         return (_return_none, ())
@@ -224,7 +237,7 @@ class _CallableBool:
     def __init__(self, value: Any) -> None:
         self._value = bool(value)
 
-    def __call__(self, *a: Any, **k: Any) -> "_CallableBool":
+    def __call__(self, *a: Any, **k: Any) -> _CallableBool:
         return self
 
     def __reduce__(self) -> tuple[Any, tuple[bool]]:
@@ -249,18 +262,6 @@ class _CallableBool:
 
     def __rxor__(self, other: Any) -> bool:
         return bool(other) ^ self._value
-
-    def __and__(self, other: Any) -> bool:
-        return self._value and bool(other)
-
-    def __rand__(self, other: Any) -> bool:
-        return bool(other) and self._value
-
-    def __or__(self, other: Any) -> bool:
-        return self._value or bool(other)
-
-    def __ror__(self, other: Any) -> bool:
-        return bool(other) or self._value
 
     def zero(self) -> bool:
         return not self._value
@@ -548,6 +549,7 @@ def msgbox_p(*args: Any) -> None:
 def save_crash_state(path: str = "crash_state.bin") -> str | None:
     """Serialize live ``$game_*`` objects via ``Marshal.dump`` for crash inspection/reload."""
     import io
+
     from engine.ruby import Marshal, g
     from engine.ruby.hash import Hash
 
@@ -594,6 +596,7 @@ def load_crash_state(path: str, namespace: dict) -> bool:
     """Restore ``$game_*`` objects from a ``crash_state.bin`` file or ``.tar.gz`` crash bundle."""
     import io
     import tarfile
+
     from engine.ruby import Marshal, g
 
     if not os.path.isfile(path):
@@ -647,6 +650,7 @@ def rgss_main(func: Callable[[], Any]) -> None:
     """
     import tarfile
     import tempfile
+
     from .. import crash_log
     from ..core.graphics import Graphics
     from ..core.input import Input

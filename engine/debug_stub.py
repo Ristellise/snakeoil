@@ -22,8 +22,9 @@ import functools
 import inspect
 import time
 from collections import UserString
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 _LOG_PATH = Path("debug_stub.log")
 _enabled = True

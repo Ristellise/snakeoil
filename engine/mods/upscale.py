@@ -1169,10 +1169,9 @@ def render_frame_to_target(
 
 
 def _gfx_update() -> None:
-    from engine.core import _state
+    from engine.core import _state, debug_hud
     from engine.core import input as _inp
     from engine.core.graphics import Graphics
-    from engine.core import debug_hud
     from engine.mods.runtime import is_turbo_active
 
     _state._frame_count += 1
@@ -1229,7 +1228,9 @@ def _gfx_update() -> None:
 def _write_upscaled_screenshot(path: str, w: int, h: int) -> None:
     import os
     import sys
+
     import sdl2.sdlimage as sdlimage
+
     from engine.core import _state
 
     if _state._renderer is None:

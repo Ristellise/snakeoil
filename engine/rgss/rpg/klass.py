@@ -14,10 +14,11 @@ Pre-defined here so ``load_data`` reconstructs Marshal objects into real
 without this the actor setup path crashes.
 """
 
+from typing import Any
+
 from engine.ruby.array import Array
 from engine.ruby.macros import attr_accessor
 from engine.ruby.metaprogramming import RubyObject
-from typing import Any
 
 from .base_item import RPG__BaseItem
 

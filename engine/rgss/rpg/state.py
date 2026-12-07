@@ -13,7 +13,6 @@ Pre-defined here (rather than left to scripts) so that:
   and reopened methods work directly.
 """
 
-from engine.ruby.array import Array
 from engine.ruby.macros import attr_accessor
 
 from .base_item import RPG__BaseItem
