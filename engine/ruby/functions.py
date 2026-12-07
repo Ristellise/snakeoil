@@ -9,119 +9,13 @@ from __future__ import annotations
 
 import ast as _ast
 import operator as _operator
-import os as _os
-import random as _random
 import re
 from collections import UserString
 from collections.abc import Callable, Iterable
 from typing import Any
 
 from ..core.block_iter import BreakFromBlock, NextFromBlock
-from ._globals import g
-
-
-class RubyRegexp:
-    """Ruby ``Regexp`` wrapper around Python ``re.Pattern``.
-
-    Provides Ruby ``Regexp#match``, ``match?``, ``source``, and ``===`` while
-    delegating Python ``re.Pattern`` methods (``search``, ``sub``, ``split``,
-    ``findall``, ``finditer``, ``pattern``, ``flags``) to the underlying
-    compiled pattern.
-    """
-
-    def __init__(self, pattern: re.Pattern) -> None:
-        self._pattern = pattern
-
-    def __call__(self, *a: Any, **k: Any) -> RubyRegexp:
-        return self
-
-    @property
-    def pattern(self) -> str:
-        return self._pattern.pattern
-
-    @property
-    def flags(self) -> int:
-        return self._pattern.flags
-
-    def search(self, string: Any, *args: Any) -> Any:
-        if string is None:
-            return None
-        return self._pattern.search(str(string), *args)
-
-    def sub(self, repl: Any, string: Any, count: int = 0) -> str:
-        return self._pattern.sub(repl, str(string), count=count)
-
-    def split(self, string: Any, maxsplit: int = 0) -> list[str]:
-        return self._pattern.split(str(string), maxsplit=maxsplit)
-
-    def finditer(self, string: Any, *args: Any) -> Any:
-        return self._pattern.finditer(str(string), *args)
-
-    def findall(self, string: Any, *args: Any) -> list[Any]:
-        return self._pattern.findall(str(string), *args)
-
-    def match(self, string: Any, pos: int = 0) -> Any:
-        """Ruby ``Regexp#match(str[, pos])`` — search anywhere in *str*, set ``$1..$N``."""
-        if string is None:
-            return None
-        s = str(string)
-        m = self._pattern.search(s, int(pos))
-        if m:
-            for i, grp in enumerate(m.groups()):
-                setattr(g, f"group_{i + 1}", grp)
-            return m
-        return None
-
-    def match_is(self, string: Any, pos: int = 0) -> bool:
-        """Ruby ``Regexp#match?(str[, pos])`` — boolean match test."""
-        if string is None:
-            return False
-        return self._pattern.search(str(string), int(pos)) is not None
-
-    def source(self) -> Any:
-        """Ruby ``Regexp#source`` — pattern source string."""
-        from .string import RubyString
-
-        return RubyString(self._pattern.pattern)
-
-    def __getattr__(self, name: str) -> Any:
-        from .metaprogramming import _remap_bang_is
-
-        return _remap_bang_is(self, name)
-
-    def __repr__(self) -> str:
-        return f"/{self._pattern.pattern}/"
-
-
-_REGEX_TYPES = (re.Pattern, RubyRegexp)
-
-
-def RE_MATCH(a: Any, b: Any) -> int | None:
-    """Ruby ``=~`` operator — regex search, sets ``$~`` capture groups on ``g``.
-
-    Handles both ``string =~ /regex/`` and ``/regex/ =~ string``.
-    Returns the match start index, or ``None`` if no match. Capture groups are
-    stored as ``g.group_1``, ``g.group_2``, etc. (matching Ruby's ``$1``, ``$2``).
-    """
-    if a is None or b is None:
-        return None
-    if isinstance(b, _REGEX_TYPES):
-        rx, target = b, str(a)
-    elif isinstance(a, _REGEX_TYPES):
-        rx, target = a, str(b)
-    else:
-        rx, target = re.compile(str(a)), str(b)
-    match = rx.search(target)
-    for k in range(1, 10):
-        setattr(g, f"group_{k}", None)
-    if match:
-        from .string import RubyString
-
-        for i, group in enumerate(match.groups()):
-            setattr(g, f"group_{i + 1}", RubyString(group) if group is not None else None)
-        return match.start()
-    return None
-
+from .numeric_ops import _ruby_div, _ruby_truthy  # noqa: F401
 
 _POS_SPRINTF_RE = re.compile(r"%(\d+)\$([-+ #0]*\d*(?:\.\d+)?[diouxXeEfFgGaAcsp])")
 
@@ -411,388 +305,6 @@ def _self_ref(class_name: str) -> Any:
     return stub
 
 
-_initial_seed: int = int.from_bytes(_os.urandom(4), "big")
-_seed: int = _initial_seed
-_random.seed(_initial_seed)
-
-
-def get_initial_seed() -> int:
-    """Return the initial RNG seed used for this session."""
-    return _initial_seed
-
-
-def set_initial_seed(seed: int) -> None:
-    """Set and apply the initial RNG seed for deterministic replay."""
-    global _initial_seed, _seed
-    _initial_seed = int(seed)
-    _seed = _initial_seed
-    _random.seed(_initial_seed)
-
-
-def rand(max: Any = None) -> Any:
-    """Ruby ``Kernel#rand``.
-
-    - ``rand()`` → float in [0.0, 1.0)
-    - ``rand(n)`` → integer in [0, n) if n is an integer
-    - ``rand(f)`` → float in [0.0, f) if f is a float
-    """
-    if max is None:
-        return _random.random()
-    if isinstance(max, float):
-        return _random.uniform(0, max)
-    n = int(max)
-    if n <= 0:
-        return _random.random()
-    return _random.randint(0, n - 1)
-
-
-def srand(seed: int = 0) -> int:
-    """Ruby ``Kernel#srand`` — seed the RNG, return the previous seed."""
-    global _seed
-    old = _seed
-    _seed = int(seed)
-    _random.seed(_seed)
-    return old
-
-
-def _ruby_truthy(value: Any) -> bool:
-    """Ruby truthiness: only ``nil``/``None`` and ``false``/``False`` are falsy.
-
-    In Ruby, ``0``, ``""``, ``[]`` are all truthy. Python treats them as
-    falsy. This helper is used for ternary conditions (``cond ? a : b``)
-    where the condition may be a numeric value (e.g. ``count ? count + 1 : 0``).
-
-    ``_make_callable`` wraps ``None``/``bool`` attr values in callable proxies
-    (``_CallableNone``/``_CallableBool``) so ``self.attr()`` works. These aren't
-    ``None``/``False`` by identity, so unwrap them here. Checked by type name to
-    avoid a circular import (``rgss.functions`` → ``ruby``).
-    """
-    if value is None or value is False:
-        return False
-    tname = type(value).__name__
-    if tname == "_CallableNoneType":
-        return False
-    if tname in ("_CallableBool", "_KernelMethod"):
-        return bool(value)
-    return True
-
-
-def _cmp(a: Any, b: Any) -> Any:
-    """Ruby ``a <=> b`` (spaceship): -1 / 0 / 1, or ``None`` if incomparable.
-
-    The transpiler routes every ``a <=> b`` here. Ruby ``<=>`` returns -1,
-    0, or 1 (a negative/zero/positive integer), or ``nil`` when the operands
-    are incomparable (e.g. ``1 <=> "a"``, or any comparison involving NaN).
-    Python raises ``TypeError`` for incomparable operands and treats NaN as
-    neither less, greater, nor equal, so we catch and return ``None`` to match
-    Ruby semantics. Works for numerics, ``RubyString`` (str subclass),
-    ``RubyArray`` (list subclass, lexicographic), ``Time`` (Python dunders),
-    and custom Ruby classes defining ``def <=>(other)`` (``_spaceship``).
-    """
-    if hasattr(a, "_spaceship") and not isinstance(a, type):
-        try:
-            return a._spaceship(b)
-        except Exception:
-            return None
-    try:
-        if a < b:
-            return -1
-        if a > b:
-            return 1
-        if a == b:
-            return 0
-        return None  # e.g. NaN: not <, >, or ==
-    except TypeError:
-        return None
-
-
-def _ruby_div(a: Any, b: Any) -> Any:
-    """Ruby ``a / b`` with correct integer/float division semantics.
-
-    The transpiler routes every ``a / b`` here.  Ruby ``Integer / Integer``
-    performs floor division (toward negative infinity) and returns an
-    ``Integer``; Python ``int / int`` returns a ``float`` — so ``1 << d / 2``
-    (``d`` integer) crashes in Python but works in Ruby.  Ruby ``Float``-
-    involved division returns a ``Float`` and yields ``Infinity`` / ``NaN``
-    on divide-by-zero instead of raising ``ZeroDivisionError``.
-    """
-    # Both integers → floor division (Ruby Integer#/Integer#)
-    if isinstance(a, int) and isinstance(b, int):
-        return a // b
-    # Float-involved → true division; Ruby returns inf/-inf/nan on /0
-    try:
-        return a / b
-    except ZeroDivisionError:
-        if a == 0:
-            return float("nan")
-        return float("inf") if a > 0 else float("-inf")
-
-
-def _to_i(recv: Any) -> int:
-    """Ruby ``to_i`` with correct per-type semantics.
-
-    Handles ``nil.to_i == 0`` (``NilClass#to_i``), ``RubyString#to_i`` / plain
-    ``str`` leading-int parsing (``"42abc".to_i == 42``, ``"".to_i == 0``), and
-    numeric truncation toward zero.
-    """
-    if recv is None:
-        return 0
-    m = getattr(recv, "to_i", None)
-    if callable(m):
-        return m()
-    if isinstance(recv, str):
-        from .string import RubyString
-
-        return RubyString(recv).to_i()
-    return int(recv)
-
-
-def _to_f(recv: Any) -> float:
-    """Ruby ``to_f`` with correct per-type semantics.
-
-    Handles ``nil.to_f == 0.0`` (``NilClass#to_f``), ``RubyString#to_f`` / plain
-    ``str`` leading-float parsing (``"3.14abc".to_f == 3.14``, ``"".to_f == 0.0``),
-    and plain numeric conversion.
-    """
-    if recv is None:
-        return 0.0
-    m = getattr(recv, "to_f", None)
-    if callable(m):
-        return m()
-    if isinstance(recv, str):
-        from .string import RubyString
-
-        return RubyString(recv).to_f()
-    return float(recv)
-
-
-def _to_s(recv: Any) -> Any:
-    """Ruby ``to_s`` preserving receiver type through chains.
-
-    Handles ``nil.to_s == ""`` (``NilClass#to_s``), ``RubyString#to_s``,
-    ``RubyObject#to_s``, and wraps plain numerics/symbols in ``RubyString``.
-    """
-    if recv is None:
-        from .string import RubyString
-
-        return RubyString("")
-    m = getattr(recv, "to_s", None)
-    if callable(m):
-        return m()
-    from .string import RubyString
-
-    return RubyString(str(recv))
-
-
-def _next(recv: Any) -> Any:
-    """Ruby ``next`` — ``Integer#next`` (``+1``) or ``String#next`` (successor).
-
-    Routing ``next`` to ``recv + 1`` shadows ``String#next``/``succ``
-    (``"a".next == "b"``) and raises ``TypeError``. Dispatch to the receiver's
-    ``next`` when it has one; plain numerics (no ``next`` attr) fall back to
-    ``recv + 1``.
-    """
-    m = getattr(recv, "next", None)
-    if callable(m):
-        return m()
-    return recv + 1
-
-
-def _ceil(recv: Any) -> Any:
-    """Ruby ``Numeric#ceil`` — smallest integer >= self.
-
-    ``Integer#ceil`` returns self; ``Float#ceil`` returns an int. Plain Python
-    ``int``/``float`` have no ``.ceil()`` method, so dispatch when present
-    (custom types) and fall back to ``math.ceil`` for floats / self for ints.
-    """
-    m = getattr(recv, "ceil", None)
-    if callable(m):
-        return m()
-    if isinstance(recv, int):
-        return recv
-    import math
-    return math.ceil(recv)
-
-
-def _floor(recv: Any) -> Any:
-    """Ruby ``Numeric#floor`` — largest integer <= self.
-
-    ``Integer#floor`` returns self; ``Float#floor`` returns an int.
-    """
-    m = getattr(recv, "floor", None)
-    if callable(m):
-        return m()
-    if isinstance(recv, int):
-        return recv
-    import math
-    return math.floor(recv)
-
-
-def _round(recv: Any, *args: Any) -> Any:
-    """Ruby ``Numeric#round(ndigits)`` — nearest integer (or self for ints).
-
-    ``Integer#round`` returns self (ignoring ndigits in Ruby 1.9); ``Float#round``
-    returns an int with no ndigits, or a float rounded to *ndigits* places.
-    """
-    m = getattr(recv, "round", None)
-    if callable(m):
-        return m(*args)
-    if isinstance(recv, int):
-        return recv
-    if args:
-        return round(recv, args[0])
-    return round(recv)
-
-
-def _truncate(recv: Any) -> Any:
-    """Ruby ``Numeric#truncate`` — integer toward zero.
-
-    ``Integer#truncate`` returns self; ``Float#truncate`` returns an int
-    (truncated toward zero, matching ``int(float)``).
-    """
-    m = getattr(recv, "truncate", None)
-    if callable(m):
-        return m()
-    if isinstance(recv, int):
-        return recv
-    return int(recv)
-
-
-def _even(recv: Any) -> bool:
-    """Ruby ``Integer#even?``."""
-    m = getattr(recv, "even", None)
-    if callable(m):
-        return m()
-    return int(recv) % 2 == 0
-
-
-def _odd(recv: Any) -> bool:
-    """Ruby ``Integer#odd?``."""
-    m = getattr(recv, "odd", None)
-    if callable(m):
-        return m()
-    return int(recv) % 2 != 0
-
-
-def _pred(recv: Any) -> Any:
-    """Ruby ``Integer#pred`` — ``self - 1``."""
-    m = getattr(recv, "pred", None)
-    if callable(m):
-        return m()
-    return recv - 1
-
-
-def _chr(recv: Any) -> Any:
-    """Ruby ``Integer#chr`` / ``String#chr``."""
-    m = getattr(recv, "chr", None)
-    if callable(m):
-        return m()
-    from .string import RubyString
-
-    return RubyString(chr(int(recv)))
-
-
-def _gcd(recv: Any, other: Any) -> int:
-    """Ruby ``Integer#gcd(other)``."""
-    import math
-
-    return math.gcd(int(recv), int(other))
-
-
-def _digits(recv: Any, base: int = 10) -> Any:
-    """Ruby ``Integer#digits(base=10)`` — array of digits least-significant first."""
-    from .array import Array
-
-    n = abs(int(recv))
-    b = int(base)
-    if n == 0:
-        return Array([0])
-    out = Array()
-    while n > 0:
-        out.append(n % b)
-        n //= b
-    return out
-
-
-def _divmod(recv: Any, other: Any) -> Any:
-    """Ruby ``Numeric#divmod(other)`` — ``Array([q, r])``."""
-    from .array import Array
-
-    q, r = divmod(recv, other)
-    return Array([int(q), r])
-
-
-def _pow(recv: Any, *args: Any) -> Any:
-    """Ruby ``Integer#pow(exp[, mod])``."""
-    return pow(recv, *args)
-
-
-def _finite(recv: Any) -> bool:
-    """Ruby ``Float#finite?``."""
-    import math
-
-    return math.isfinite(float(recv))
-
-
-def _nan(recv: Any) -> bool:
-    """Ruby ``Float#nan?``."""
-    import math
-
-    return math.isnan(float(recv))
-
-
-def _step(recv: Any, *args: Any) -> Any:
-    """Ruby ``Numeric#step(limit, step=1)`` and ``Range#step(step=1)``."""
-    from ..core.block_iter import BreakFromBlock, NextFromBlock
-    from .array import Array
-
-    pos = list(args)
-    block = pos.pop() if pos and callable(pos[-1]) else None
-    if isinstance(recv, range):
-        s = int(pos[0]) if pos else 1
-        items = list(range(recv.start, recv.stop, s))
-    else:
-        limit = pos[0] if pos else recv
-        s = pos[1] if len(pos) > 1 else 1
-        items = []
-        cur = recv
-        if s > 0:
-            while cur <= limit:
-                items.append(cur)
-                cur += s
-        elif s < 0:
-            while cur >= limit:
-                items.append(cur)
-                cur += s
-    if block is not None:
-        try:
-            for x in items:
-                try:
-                    block(x)
-                except NextFromBlock:
-                    continue
-        except BreakFromBlock as e:
-            return e.value
-        return recv
-    return Array(items)
-
-
-def _to_a(recv: Any) -> Any:
-    """Ruby ``to_a`` — dispatch to ``recv.to_a()`` or convert range/iterable to Array."""
-    if isinstance(recv, range):
-        from .array import Array
-
-        return Array(list(recv))
-    m = getattr(recv, "to_a", None)
-    if callable(m):
-        return m()
-    from .array import Array
-
-    if recv is None:
-        return Array()
-    return Array(list(recv))
-
-
 def _defined(value: Any) -> str | None:
     """Ruby ``defined?`` — return a truthy string if the expression is defined.
 
@@ -807,31 +319,6 @@ def _defined(value: Any) -> str | None:
     except Exception:
         return None
     return "expression" if result is not None else None
-
-
-def _re_compile(pattern: str, flags_str: str = "") -> Any:
-    """Compile a regex pattern, falling back to the string on error.
-
-    Ruby regex syntax differs from Python in edge cases (``\\e`` for ESC,
-    ``^``/``$`` matching line boundaries by default, ``/m`` meaning DOTALL).
-    If ``re.compile`` fails, return the pattern string so string methods can
-    still use it as a literal search.
-    """
-    import re
-
-    # Translate Ruby \e (ESC 0x1b) when not preceded by an escaped backslash
-    pat = re.sub(r"(?<!\\)((?:\\\\)*)\\e", lambda m: m.group(1) + "\x1b", str(pattern))
-    flags = re.MULTILINE
-    if "i" in flags_str:
-        flags |= re.IGNORECASE
-    if "m" in flags_str:
-        flags |= re.DOTALL
-    if "x" in flags_str:
-        flags |= re.VERBOSE
-    try:
-        return RubyRegexp(re.compile(pat, flags))
-    except (re.error, Exception):
-        return pat
 
 
 def _const_get(mod: Any, name: str) -> Any:
@@ -1011,3 +498,29 @@ def raise_(*args: Any) -> Any:
         # Already-instantiated exception with extra args — just re-raise.
         raise exc_class
     raise TypeError("exception class/object expected")
+
+from .numeric_ops import (  # noqa: E402, F401
+    _ceil,
+    _chr,
+    _cmp,
+    _digits,
+    _divmod,
+    _even,
+    _finite,
+    _floor,
+    _gcd,
+    _nan,
+    _next,
+    _odd,
+    _pow,
+    _pred,
+    _round,
+    _step,
+    _to_a,
+    _to_f,
+    _to_i,
+    _to_s,
+    _truncate,
+)
+from .regexp import RE_MATCH, RubyRegexp, _re_compile  # noqa: E402, F401
+from .rng import get_initial_seed, rand, set_initial_seed, srand  # noqa: E402, F401
