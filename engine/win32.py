@@ -31,6 +31,42 @@ class Win32API:
             if isinstance(buf, UserString):
                 buf.data = struct.pack("<4i", 0, 0, 1920, 1080).decode("latin-1")
                 return 1
+        if self.func in ("GetPrivateProfileInt", "GetPrivateProfileIntA") and len(args) >= 4:
+            section, key, default_val, ini_path = (
+                str(args[0]),
+                str(args[1]),
+                int(args[2]),
+                str(args[3]),
+            )
+            raw = _read_ini_value(ini_path, section, key, None)
+            if raw is None:
+                return default_val
+            try:
+                return int(raw.strip())
+            except ValueError:
+                return default_val
+        if self.func in ("GetPrivateProfileString", "GetPrivateProfileStringA") and len(args) >= 6:
+            from collections import UserString
+
+            section, key = str(args[0]), str(args[1])
+            default_val = "" if args[2] is None else str(args[2])
+            out_buf = args[3]
+            max_len = int(args[4])
+            ini_path = str(args[5])
+            val = _read_ini_value(ini_path, section, key, default_val)
+            assert val is not None
+            encoded = val.encode("utf-8", "replace")[: max(0, max_len - 1)]
+            if isinstance(out_buf, UserString):
+                out_buf.data = encoded.decode("utf-8", "replace")
+            return len(encoded)
+        if self.func in ("WritePrivateProfileString", "WritePrivateProfileStringA") and len(args) >= 4:
+            section, key, value, ini_path = (
+                str(args[0]),
+                str(args[1]),
+                None if args[2] is None else str(args[2]),
+                str(args[3]),
+            )
+            return 1 if _write_ini_value(ini_path, section, key, value) else 0
         return 0
 
     def Call(self, *args: Any) -> int:
@@ -46,18 +82,39 @@ def new(dll: str, func: str, import_sig: str, export_sig: str) -> Win32API:
 _DL_PTR_TABLE: dict[int, _DLCPtr] = {}
 
 
-def _read_ini_value(ini_path: str, section: str, key: str, default: str = "") -> str:
-    """Read a value from a Windows-style INI file (resolving relative to game dir)."""
+def _sandbox_ini_path(ini_path: str) -> str | None:
+    """Return sandboxed write path ``<game_dir>/.snakeoil/<basename>`` if game dir is set."""
+    import os
+
+    from engine.rgss import archive
+
+    gdir = archive.get_game_dir()
+    if not gdir:
+        return None
+    norm = ini_path.replace("\\", "/").lstrip("./")
+    base = os.path.basename(norm) or "Game.ini"
+    return os.path.join(gdir, ".snakeoil", base)
+
+
+def _read_ini_value(
+    ini_path: str, section: str, key: str, default: str | None = ""
+) -> str | None:
+    """Read a value from a Windows-style INI file (sandboxed ``.snakeoil/`` overrides original)."""
     import configparser
     import os
 
     from engine.rgss import archive
 
     norm = ini_path.replace("\\", "/").lstrip("./")
-    candidates = [ini_path]
+    candidates: list[str] = []
+    sb = _sandbox_ini_path(ini_path)
+    if sb:
+        candidates.append(sb)
     gdir = archive.get_game_dir()
     if gdir:
-        candidates.insert(0, os.path.join(gdir, norm))
+        candidates.append(os.path.join(gdir, norm))
+    candidates.append(ini_path)
+
     for path in candidates:
         if os.path.isfile(path):
             cfg = configparser.ConfigParser(interpolation=None)
@@ -69,6 +126,40 @@ def _read_ini_value(ini_path: str, section: str, key: str, default: str = "") ->
             except Exception:
                 pass
     return default
+
+
+def _write_ini_value(
+    ini_path: str, section: str, key: str, value: str | None
+) -> bool:
+    """Persist an INI setting into ``<game_dir>/.snakeoil/<basename>`` without mutating game files."""
+    import configparser
+    import os
+
+    target = _sandbox_ini_path(ini_path)
+    if not target:
+        return False
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    cfg = configparser.ConfigParser(interpolation=None)
+    cfg.optionxform = str  # type: ignore[assignment]
+    if os.path.isfile(target):
+        try:
+            with open(target, encoding="utf-8", errors="replace") as f:
+                cfg.read_file(f)
+        except Exception:
+            pass
+    if value is None:
+        if cfg.has_section(section):
+            cfg.remove_option(section, key)
+    else:
+        if not cfg.has_section(section):
+            cfg.add_section(section)
+        cfg.set(section, key, value)
+    try:
+        with open(target, "w", encoding="utf-8") as f:
+            cfg.write(f)
+        return True
+    except OSError:
+        return False
 
 
 class _DLHandle:
