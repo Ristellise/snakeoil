@@ -1,260 +1,362 @@
-"""RGSS3 Audio module — real BGM/BGS/ME/SE playback via SDL_mixer.
+"""RGSS3 Audio module — BGM/BGS/ME/SE playback via Urusai (SoLoud).
 
-Maps the four RGSS3 audio channels to SDL_mixer:
+Maps the four RGSS3 audio channels onto a single ``urusai.Soloud`` mixer:
 
-- **BGM** (background music) → music stream (``Mix_*Music``). One at a time.
-- **BGS** (background sound) → a dedicated channel group. One at a time.
-- **ME**  (musical effect)   → music stream with auto-resume of BGM.
-- **SE**  (sound effect)     → chunk channels (up to 16 simultaneous).
+- **BGM** (background music) → looping ``WavStream`` (supports Ogg Vorbis
+  ``LOOPSTART`` / ``LOOPLENGTH`` tags, real-time pitch, seeking, and fadeout).
+- **BGS** (background sound) → looping ``WavStream`` (independent of BGM, with
+  pitch, seeking, and fadeout).
+- **ME**  (musical effect)   → one-shot ``WavStream`` that pauses BGM while
+  playing and auto-resumes BGM on completion (checked per frame in ``update``).
+- **SE**  (sound effect)     → cached ``Wav`` buffers with polyphonic playback,
+  real-time pitch, and short-window same-SE debouncing per the RGSS3 spec.
 
-File extensions may be omitted (RGSS3 spec). The engine searches for
-``.ogg``, ``.mp3``, ``.wav``, ``.mid`` in that order.
-
-Volume is 0–100 in RGSS3, mapped to 0–128 (``MIX_MAX_VOLUME``) for
-SDL_mixer. A global master volume multiplier (default 0.5) scales all
-output so the game doesn't blast at full volume.
+Audio files are resolved in RGSS3 priority order: loose game/RTP files first,
+then decrypted in-memory from ``Game.rgss3a`` via ``load_mem``. File extensions
+may be omitted (tries ``.ogg``, ``.mp3``, ``.wav``, ``.flac``).
 """
 
 from __future__ import annotations
 
-import ctypes
+import atexit
 import os
-from typing import Any
+import sys
+import time
 
-import sdl2
-from sdl2 import sdlmixer as _mix
+from urusai import Soloud, Wav, WavStream
 
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
 
-#: SDL_mixer max volume (per-channel / music).
-_MIX_MAX_VOLUME = 128
-
 #: Master volume in decibels (attenuation from full).
-#: -6 dB ≈ 50% linear amplitude, applied uniformly in ``_scale_volume`` to
-#: both Music (BGM/ME) and Chunk channels (SE/BGS).
+#: -6 dB ≈ 50% linear amplitude, applied globally via ``set_global_volume``.
 _MASTER_VOLUME_DB = -6.0
 
-#: Channel group reserved for BGS playback.
-_BGS_GROUP = 0
+#: RGSS3 playback position unit (sample frames per second).
+_RGSS_SAMPLE_RATE = 44100.0
 
-#: First channel available for SE playback.
-_SE_CHANNEL_START = 1
+#: Minimum interval between identical SE plays (RGSS3 anti-choppy filter).
+_SE_DEBOUNCE_SEC = 0.015
 
-#: Number of simultaneous SE channels.
-_SE_CHANNELS = 16
+#: Maximum number of decoded SE ``Wav`` buffers retained in memory.
+_SE_CACHE_LIMIT = 128
 
 #: File extensions to try when the given filename has no extension.
-_AUDIO_EXTENSIONS = (".ogg", ".mp3", ".wav", ".mid", ".midi")
+_AUDIO_EXTENSIONS = (".ogg", ".mp3", ".wav", ".flac")
+_UNSUPPORTED_EXTENSIONS = (".mid", ".midi")
 
-
-def _search_paths() -> list[str]:
-    """Directories to search for audio files — CWD + game directory."""
-    from engine.rgss import archive
-    game_dir = archive.get_game_dir()
-    return ["", game_dir] if game_dir else [""]
 
 # ---------------------------------------------------------------------------
 # State
 # ---------------------------------------------------------------------------
 
 _initialized: bool = False
+_atexit_registered: bool = False
+_soloud: Soloud | None = None
 
-# Currently playing BGM (music stream).
-_bgm_music: Any = None  # Mix_Music*
-_bgm_name: str | None = None
-_bgm_volume: int = 100
-_bgm_pitch: int = 100
+# Currently playing BGM.
+_bgm_stream: WavStream | None = None
+_bgm_handle: int = 0
+_bgm_key: str | None = None
+_bgm_volume: float = 1.0
+_bgm_paused_for_me: bool = False
 
-# Saved BGM for ME auto-resume.
-_saved_bgm_name: str | None = None
-_saved_bgm_volume: int = 100
-_saved_bgm_pitch: int = 100
+# Currently playing BGS.
+_bgs_stream: WavStream | None = None
+_bgs_handle: int = 0
+_bgs_key: str | None = None
+_bgs_volume: float = 0.8
 
-# Currently playing BGS (chunk on BGS group channel).
-_bgs_chunk: Any = None  # Mix_Chunk*
-_bgs_channel: int = -1
-_bgs_name: str | None = None
-_bgs_volume: int = 80
-_bgs_pitch: int = 100
+# Currently playing ME.
+_me_stream: WavStream | None = None
+_me_handle: int = 0
 
-# Currently playing ME (music stream — replaces BGM temporarily).
-_me_music: Any = None  # Mix_Music*
-_me_name: str | None = None
+# Streams currently fading out: list of (voice_handle, WavStream) reaped once done.
+_fading_streams: list[tuple[int, WavStream]] = []
 
-# Cached SE chunks: {filename: Mix_Chunk*}
-_se_cache: dict[str, Any] = {}
+# Cached SE buffers: {cache_key: Wav}
+_se_cache: dict[str, Wav] = {}
+_se_last_play: dict[str, float] = {}
 
-# C callback type for music-finished hook (must be kept alive).
-_MUSIC_FINISHED_CB = ctypes.CFUNCTYPE(None)
-_music_finished_cb: Any = None
-
-
-# ---------------------------------------------------------------------------
-# Initialization
-# ---------------------------------------------------------------------------
-
-def init() -> None:
-    """Initialize SDL_mixer. Called once at engine startup."""
-    global _initialized
-    if _initialized:
-        return
-
-    # Initialize SDL audio subsystem (Graphics may have already done SDL_INIT_VIDEO).
-    sdl2.SDL_InitSubSystem(sdl2.SDL_INIT_AUDIO)
-
-    flags = _mix.MIX_INIT_OGG | _mix.MIX_INIT_MP3 | _mix.MIX_INIT_MID
-    _mix.Mix_Init(flags)
-
-    # Open the audio device: 44100 Hz, default format, stereo, 4096-sample buffer.
-    if _mix.Mix_OpenAudio(44100, _mix.MIX_DEFAULT_FORMAT, 2, 4096) != 0:
-        import sys
-
-        print(
-            f"[Audio] Mix_OpenAudio failed: {_mix.Mix_GetError().decode('utf-8', 'replace')}",
-            file=sys.stderr,
-        )
-        return
-
-    # Allocate channels: 1 for BGS + N for SE.
-    _mix.Mix_AllocateChannels(1 + _SE_CHANNELS)
-
-    # Reserve channel 0 for BGS.
-    _mix.Mix_ReserveChannels(1)
-
-    # Keep SDL_mixer's channel-only Mix_MasterVolume at full (128) so SE/BGS
-    # channels are not attenuated a second time relative to Mix_Music (BGM/ME);
-    # _scale_volume() applies _MASTER_VOLUME_DB uniformly to both.
-    _mix.Mix_MasterVolume(_MIX_MAX_VOLUME)
-
-    # Set a music-finished hook so ME auto-resumes BGM.
-    # Must use CFUNCTYPE to create a proper C callback.
-    global _music_finished_cb
-    _music_finished_cb = _MUSIC_FINISHED_CB(_music_finished_hook)
-    _mix.Mix_HookMusicFinished(_music_finished_cb)
-
-    _initialized = True
-
-
-def shutdown() -> None:
-    """Shut down SDL_mixer and free all resources."""
-    global _initialized, _bgm_music, _bgs_chunk, _me_music
-
-    if not _initialized:
-        return
-
-    _mix.Mix_HaltMusic()
-    _mix.Mix_HaltChannel(-1)
-
-    if _bgm_music:
-        _mix.Mix_FreeMusic(_bgm_music)
-        _bgm_music = None
-    if _me_music:
-        _mix.Mix_FreeMusic(_me_music)
-        _me_music = None
-    if _bgs_chunk:
-        _mix.Mix_FreeChunk(_bgs_chunk)
-        _bgs_chunk = None
-    for chunk in _se_cache.values():
-        _mix.Mix_FreeChunk(chunk)
-    _se_cache.clear()
-
-    _mix.Mix_CloseAudio()
-    _mix.Mix_Quit()
-    _initialized = False
+# Unsupported-format files already warned about.
+_warned_unsupported: set[str] = set()
 
 
 # ---------------------------------------------------------------------------
-# Path resolution
+# Helpers
 # ---------------------------------------------------------------------------
 
-def _resolve_path(filename: str) -> str | None:
-    """Find *filename* on disk (game dir, RTP dir, or CWD), trying extensions if needed."""
+def _search_paths() -> list[str]:
+    """Directories to search for loose audio files — CWD + game directory."""
+    from engine.rgss import archive
+
+    game_dir = archive.get_game_dir()
+    return ["", game_dir] if game_dir else [""]
+
+
+def _db_to_linear(db: float) -> float:
+    """Convert decibels to linear amplitude multiplier (-6 dB ≈ 0.5)."""
+    return 10.0 ** (db / 20.0)
+
+
+def _clamp_volume(volume: int | float | None) -> float:
+    """Map RGSS3 volume (0–100) to linear SoLoud gain (0.0–1.0)."""
+    v = 100.0 if volume is None else float(volume)
+    if v <= 0.0:
+        return 0.0
+    return min(1.0, v / 100.0)
+
+
+def _clamp_pitch(pitch: int | float | None) -> float:
+    """Map RGSS3 pitch percentage (typically 50–150) to playback speed ratio."""
+    p = 100.0 if pitch is None else float(pitch)
+    return max(0.1, min(4.0, p / 100.0))
+
+
+def _resolve_asset(filename: str) -> tuple[str, str | None, bytes | None] | None:
+    """Locate *filename* as a loose file or an in-archive entry.
+
+    Returns ``(cache_key, loose_path, archive_bytes)`` or ``None`` if missing.
+    """
     from engine.rgss import archive
 
     name = str(filename).replace("\\", "/")
-
-    # If the file already has an extension, try it directly.
-    _, ext = os.path.splitext(name)
-    if ext:
-        loose = archive.resolve_loose(name)
-        if loose is not None:
-            return loose
-        for prefix in _search_paths():
-            candidate = os.path.join(prefix, name) if prefix else name
-            if os.path.isfile(candidate):
-                return candidate
-        archive.log_missing_asset("audio", name)
+    if not name:
         return None
 
-    # No extension — try each audio extension.
-    for try_ext in _AUDIO_EXTENSIONS:
-        full = name + try_ext
-        loose = archive.resolve_loose(full)
+    _, ext = os.path.splitext(name)
+    candidates = (name,) if ext else tuple(name + e for e in _AUDIO_EXTENSIONS)
+
+    # 1. Loose files (game dir, RTP dir, CWD) take priority over archive entries.
+    for cand in candidates:
+        loose = archive.resolve_loose(cand)
         if loose is not None:
-            return loose
+            return (loose, loose, None)
         for prefix in _search_paths():
-            candidate = os.path.join(prefix, full) if prefix else full
-            if os.path.isfile(candidate):
-                return candidate
+            path = os.path.join(prefix, cand) if prefix else cand
+            if os.path.isfile(path):
+                return (path, path, None)
+
+    # 2. Encrypted .rgss3a archive entry.
+    for cand in candidates:
+        data = archive.read(cand)
+        if data is not None:
+            return (f"archive:{cand.lower()}", None, data)
+
+    # 3. Check for MIDI (not synthesized by SoLoud) so we log a clear once-only note.
+    midi_cands = (name,) if ext.lower() in _UNSUPPORTED_EXTENSIONS else tuple(
+        name + e for e in _UNSUPPORTED_EXTENSIONS
+    )
+    for cand in midi_cands:
+        if archive.resolve_loose(cand) is not None or archive.contains(cand):
+            key = cand.lower()
+            if key not in _warned_unsupported:
+                _warned_unsupported.add(key)
+                print(
+                    f"[Audio] Skipping unsupported MIDI asset: {cand}",
+                    file=sys.stderr,
+                )
+            return None
+
     archive.log_missing_asset("audio", name)
     return None
 
 
-def _db_to_linear(db: float) -> float:
-    """Convert decibels to linear amplitude multiplier.
+def _load_stream(filename: str) -> tuple[str, WavStream] | None:
+    """Load *filename* into a new ``WavStream`` from disk or archive memory."""
+    resolved = _resolve_asset(filename)
+    if resolved is None:
+        return None
+    key, path, data = resolved
+    stream = WavStream()
+    if path is not None:
+        err = stream.load(path)
+    else:
+        assert data is not None
+        err = stream.load_mem(data, len(data), True, False)
+    if err != 0:
+        stream.close()
+        print(
+            f"[Audio] Failed to load stream {filename!r} (code {err})",
+            file=sys.stderr,
+        )
+        return None
+    return (key, stream)
 
-    0 dB = 1.0 (full), -6 dB ≈ 0.5, -12 dB ≈ 0.25, -20 dB ≈ 0.1.
-    """
-    return 10.0 ** (db / 20.0)
+
+def _load_wav(filename: str) -> tuple[str, Wav] | None:
+    """Load (or retrieve cached) ``Wav`` for SE playback."""
+    resolved = _resolve_asset(filename)
+    if resolved is None:
+        return None
+    key, path, data = resolved
+    cached = _se_cache.get(key)
+    if cached is not None:
+        return (key, cached)
+
+    wav = Wav()
+    if path is not None:
+        err = wav.load(path)
+    else:
+        assert data is not None
+        err = wav.load_mem(data, len(data), True, False)
+    if err != 0:
+        wav.close()
+        print(
+            f"[Audio] Failed to load SE {filename!r} (code {err})",
+            file=sys.stderr,
+        )
+        return None
+
+    # Evict oldest cached SE if cache exceeds cap (only when idle).
+    if len(_se_cache) >= _SE_CACHE_LIMIT and _soloud is not None:
+        oldest_key = next(iter(_se_cache))
+        oldest_wav = _se_cache.pop(oldest_key)
+        _soloud.stop_audio_source(oldest_wav)
+        oldest_wav.close()
+
+    _se_cache[key] = wav
+    return (key, wav)
 
 
-def _scale_volume(volume: int | None) -> int:
-    """Map RGSS3 volume (0–100) to SDL_mixer PCM amplitude (0–128).
+def _retire_stream(handle: int, stream: WavStream | None) -> None:
+    """Stop *handle* and immediately close *stream*."""
+    if _soloud is not None and handle:
+        _soloud.stop(handle)
+    if stream is not None:
+        stream.close()
 
-    RGSS3 converts ``volume`` (0–100) to DirectSound ``2000 * log10(v/100)``
-    millibels, which equals linear PCM amplitude ``v / 100.0``.
-    """
-    v = 100 if volume is None else int(volume)
-    if v <= 0:
-        return 0
-    v = min(100, v)
-    master = _db_to_linear(_MASTER_VOLUME_DB)
-    return round((v / 100.0) * master * _MIX_MAX_VOLUME)
+
+def _reap_fading_streams() -> None:
+    """Free any fading ``WavStream`` objects whose voices have finished."""
+    if _soloud is None or not _fading_streams:
+        return
+    still_active: list[tuple[int, WavStream]] = []
+    for handle, stream in _fading_streams:
+        if _soloud.is_valid_voice_handle(handle):
+            still_active.append((handle, stream))
+        else:
+            stream.close()
+    _fading_streams[:] = still_active
+
+
+def _resume_bgm_after_me(fade_in_sec: float = 0.5) -> None:
+    """Resume BGM that was paused for an ME."""
+    global _bgm_paused_for_me
+    if not _bgm_paused_for_me:
+        return
+    _bgm_paused_for_me = False
+    if _soloud is None or not _bgm_handle:
+        return
+    if not _soloud.is_valid_voice_handle(_bgm_handle):
+        return
+    if fade_in_sec > 0.0 and _bgm_volume > 0.0:
+        _soloud.set_volume(_bgm_handle, 0.0)
+        _soloud.set_pause(_bgm_handle, 0)
+        _soloud.fade_volume(_bgm_handle, _bgm_volume, fade_in_sec)
+    else:
+        _soloud.set_volume(_bgm_handle, _bgm_volume)
+        _soloud.set_pause(_bgm_handle, 0)
 
 
 # ---------------------------------------------------------------------------
-# Music-finished hook (ME → BGM auto-resume)
+# Initialization / Lifecycle
 # ---------------------------------------------------------------------------
 
-def _music_finished_hook() -> None:
-    """Called by SDL_mixer when music finishes.
-
-    If the finished music was an ME, resume the BGM that was playing before.
-    """
-    global _me_music, _me_name
-    if _me_name is not None:
-        # ME finished — free it and resume BGM.
-        if _me_music:
-            _mix.Mix_FreeMusic(_me_music)
-            _me_music = None
-        _me_name = None
-        _resume_bgm()
-
-
-def _resume_bgm() -> None:
-    """Resume BGM playback after an ME finishes."""
-    global _bgm_music
-    if _saved_bgm_name is None:
+def init() -> None:
+    """Initialize Urusai (SoLoud). Called once at engine startup."""
+    global _initialized, _atexit_registered, _soloud
+    if _initialized:
         return
-    path = _resolve_path(_saved_bgm_name)
-    if path is None:
+
+    sl = Soloud()
+    driver_env = os.environ.get("SDL_AUDIODRIVER", "").strip().lower()
+    want_null = driver_env in ("dummy", "null")
+
+    backend = Soloud.NULLDRIVER if want_null else Soloud.AUTO
+    err = sl.init(Soloud.CLIP_ROUNDOFF, backend)
+    if err != 0 and backend != Soloud.NULLDRIVER:
+        print(
+            f"[Audio] Urusai audio init failed (code {err}); falling back to null driver",
+            file=sys.stderr,
+        )
+        err = sl.init(Soloud.CLIP_ROUNDOFF, Soloud.NULLDRIVER)
+
+    if err != 0:
+        print(f"[Audio] Urusai init failed (code {err})", file=sys.stderr)
+        sl.close()
         return
-    _bgm_music = _mix.Mix_LoadMUS(path.encode("utf-8"))
-    if _bgm_music:
-        _mix.Mix_VolumeMusic(_scale_volume(_saved_bgm_volume))
-        _mix.Mix_PlayMusic(_bgm_music, -1)
+
+    sl.set_global_volume(_db_to_linear(_MASTER_VOLUME_DB))
+    _soloud = sl
+    _initialized = True
+
+    if not _atexit_registered:
+        atexit.register(shutdown)
+        _atexit_registered = True
+
+
+def update() -> None:
+    """Per-frame housekeeping: ME → BGM auto-resume and fading stream cleanup."""
+    global _me_stream, _me_handle
+    if not _initialized or _soloud is None:
+        return
+
+    if _me_handle and not _soloud.is_valid_voice_handle(_me_handle):
+        _me_handle = 0
+        if _me_stream is not None:
+            _me_stream.close()
+            _me_stream = None
+        _resume_bgm_after_me(fade_in_sec=0.5)
+
+    if _fading_streams:
+        _reap_fading_streams()
+
+
+def shutdown() -> None:
+    """Shut down Urusai and release all audio streams and buffers."""
+    global _initialized, _soloud
+    global _bgm_stream, _bgm_handle, _bgm_key, _bgm_paused_for_me
+    global _bgs_stream, _bgs_handle, _bgs_key
+    global _me_stream, _me_handle
+
+    if not _initialized or _soloud is None:
+        return
+
+    _soloud.stop_all()
+
+    if _bgm_stream is not None:
+        _bgm_stream.close()
+        _bgm_stream = None
+    _bgm_handle = 0
+    _bgm_key = None
+    _bgm_paused_for_me = False
+
+    if _bgs_stream is not None:
+        _bgs_stream.close()
+        _bgs_stream = None
+    _bgs_handle = 0
+    _bgs_key = None
+
+    if _me_stream is not None:
+        _me_stream.close()
+        _me_stream = None
+    _me_handle = 0
+
+    for _, stream in _fading_streams:
+        stream.close()
+    _fading_streams.clear()
+
+    for wav in _se_cache.values():
+        wav.close()
+    _se_cache.clear()
+    _se_last_play.clear()
+
+    _soloud.deinit()
+    _soloud.close()
+    _soloud = None
+    _initialized = False
 
 
 # ---------------------------------------------------------------------------
@@ -263,83 +365,108 @@ def _resume_bgm() -> None:
 
 def bgm_play(name: str, volume: int = 100, pitch: int = 100, pos: int = 0) -> None:
     """Start BGM playback. *name* is a path like ``"Audio/BGM/Theme1"``."""
-    global _bgm_music, _bgm_name, _bgm_volume, _bgm_pitch, _saved_bgm_name
-
-    if not _initialized:
+    global _bgm_stream, _bgm_handle, _bgm_key, _bgm_volume, _bgm_paused_for_me
+    if not _initialized or _soloud is None:
         return
 
-    # Stop current BGM.
-    _mix.Mix_HaltMusic()
-    if _bgm_music:
-        _mix.Mix_FreeMusic(_bgm_music)
-        _bgm_music = None
-
-    # Empty name = stop BGM.
     if not name:
-        _bgm_name = None
-        _saved_bgm_name = None
+        bgm_stop()
         return
 
-    path = _resolve_path(name)
-    if path is None:
-        _bgm_name = None
+    vol = _clamp_volume(volume)
+    spd = _clamp_pitch(pitch)
+    start_pos = int(pos) if pos else 0
+
+    # If the exact same track is already playing (and no explicit seek), smoothly
+    # update volume/pitch without restarting from the beginning (RGSS3 behavior).
+    if (
+        start_pos <= 0
+        and _bgm_key is not None
+        and _bgm_handle
+        and _soloud.is_valid_voice_handle(_bgm_handle)
+    ):
+        resolved = _resolve_asset(name)
+        if resolved is not None and resolved[0] == _bgm_key:
+            _bgm_volume = vol
+            if not _bgm_paused_for_me:
+                _soloud.set_volume(_bgm_handle, vol)
+            _soloud.set_relative_play_speed(_bgm_handle, spd)
+            return
+
+    loaded = _load_stream(name)
+    _retire_stream(_bgm_handle, _bgm_stream)
+    _bgm_handle = 0
+    _bgm_stream = None
+    _bgm_key = None
+
+    if loaded is None:
+        _bgm_paused_for_me = False
         return
 
-    _bgm_music = _mix.Mix_LoadMUS(path.encode("utf-8"))
-    if not _bgm_music:
-        import sys
+    key, stream = loaded
+    stream.set_looping(1)
+    stream.set_inaudible_behavior(1, 0)
 
-        print(
-            f"[Audio] bgm_play: Mix_LoadMUS failed for {path}: "
-            f"{_mix.Mix_GetError().decode('utf-8', 'replace')}",
-            file=sys.stderr,
-        )
-        return
+    # Start paused so pitch and seek take effect cleanly before the first sample.
+    handle = _soloud.play(stream, vol, 0.0, 1)
+    _soloud.set_inaudible_behavior(handle, 1, 0)
+    _soloud.set_relative_play_speed(handle, spd)
+    if start_pos > 0:
+        _soloud.seek(handle, start_pos / _RGSS_SAMPLE_RATE)
 
-    _bgm_name = name
-    _bgm_volume = volume
-    _bgm_pitch = pitch
-    _saved_bgm_name = name
-    _saved_bgm_volume = volume
-    _saved_bgm_pitch = pitch
+    _bgm_stream = stream
+    _bgm_handle = handle
+    _bgm_key = key
+    _bgm_volume = vol
 
-    _mix.Mix_VolumeMusic(_scale_volume(volume))
-    _mix.Mix_PlayMusic(_bgm_music, -1)
-
-    # Set playback position if supported (ogg/wav).
-    if pos > 0:
-        _mix.Mix_SetMusicPosition(pos)
+    # Keep paused if an ME is currently active; update() will resume it after ME.
+    if _me_handle and _soloud.is_valid_voice_handle(_me_handle):
+        _bgm_paused_for_me = True
+    else:
+        _bgm_paused_for_me = False
+        _soloud.set_pause(handle, 0)
 
 
 def bgm_stop() -> None:
     """Stop BGM playback."""
-    global _bgm_music, _bgm_name, _saved_bgm_name
-    if not _initialized:
+    global _bgm_stream, _bgm_handle, _bgm_key, _bgm_paused_for_me
+    if not _initialized or _soloud is None:
         return
-    _mix.Mix_HaltMusic()
-    if _bgm_music:
-        _mix.Mix_FreeMusic(_bgm_music)
-        _bgm_music = None
-    _bgm_name = None
-    _saved_bgm_name = None
+    _retire_stream(_bgm_handle, _bgm_stream)
+    _bgm_handle = 0
+    _bgm_stream = None
+    _bgm_key = None
+    _bgm_paused_for_me = False
 
 
 def bgm_fade(time_ms: int) -> None:
     """Fade out BGM over *time_ms* milliseconds."""
-    global _bgm_music, _bgm_name, _saved_bgm_name
-    if not _initialized:
+    global _bgm_stream, _bgm_handle, _bgm_key, _bgm_paused_for_me
+    if not _initialized or _soloud is None:
         return
-    _mix.Mix_FadeOutMusic(int(time_ms))
-    _bgm_name = None
-    _saved_bgm_name = None
+    if not _bgm_handle or _bgm_stream is None:
+        return
+    secs = max(0.0, float(time_ms) / 1000.0)
+    if secs <= 0.0 or _bgm_paused_for_me:
+        bgm_stop()
+        return
+    _soloud.fade_volume(_bgm_handle, 0.0, secs)
+    _soloud.schedule_stop(_bgm_handle, secs)
+    _fading_streams.append((_bgm_handle, _bgm_stream))
+    _bgm_handle = 0
+    _bgm_stream = None
+    _bgm_key = None
+    _bgm_paused_for_me = False
 
 
 def bgm_pos() -> int:
-    """Get BGM playback position (ogg/wav only). Returns 0 if not supported."""
-    if not _initialized:
+    """Get BGM playback position in RGSS3 sample frames (0 if stopped)."""
+    if not _initialized or _soloud is None or not _bgm_handle:
         return 0
-    pos = _mix.Mix_GetMusicPosition(None)
-    return int(pos) if pos >= 0 else 0
+    if not _soloud.is_valid_voice_handle(_bgm_handle):
+        return 0
+    pos_sec = _soloud.get_stream_position(_bgm_handle)
+    return max(0, int(pos_sec * _RGSS_SAMPLE_RATE))
 
 
 # ---------------------------------------------------------------------------
@@ -347,69 +474,96 @@ def bgm_pos() -> int:
 # ---------------------------------------------------------------------------
 
 def bgs_play(name: str, volume: int = 80, pitch: int = 100, pos: int = 0) -> None:
-    """Start BGS playback on the reserved BGS channel."""
-    global _bgs_chunk, _bgs_channel, _bgs_name, _bgs_volume, _bgs_pitch
-    if not _initialized:
+    """Start BGS playback."""
+    global _bgs_stream, _bgs_handle, _bgs_key, _bgs_volume
+    if not _initialized or _soloud is None:
         return
-
-    # Stop current BGS.
-    if _bgs_chunk:
-        _mix.Mix_HaltChannel(0)
-        _mix.Mix_FreeChunk(_bgs_chunk)
-        _bgs_chunk = None
 
     if not name:
-        _bgs_name = None
+        bgs_stop()
         return
 
-    path = _resolve_path(name)
-    if path is None:
-        _bgs_name = None
+    vol = _clamp_volume(volume)
+    spd = _clamp_pitch(pitch)
+    start_pos = int(pos) if pos else 0
+
+    if (
+        start_pos <= 0
+        and _bgs_key is not None
+        and _bgs_handle
+        and _soloud.is_valid_voice_handle(_bgs_handle)
+    ):
+        resolved = _resolve_asset(name)
+        if resolved is not None and resolved[0] == _bgs_key:
+            _bgs_volume = vol
+            _soloud.set_volume(_bgs_handle, vol)
+            _soloud.set_relative_play_speed(_bgs_handle, spd)
+            return
+
+    loaded = _load_stream(name)
+    _retire_stream(_bgs_handle, _bgs_stream)
+    _bgs_handle = 0
+    _bgs_stream = None
+    _bgs_key = None
+
+    if loaded is None:
         return
 
-    _bgs_chunk = _mix.Mix_LoadWAV(path.encode("utf-8"))
-    if not _bgs_chunk:
-        import sys
+    key, stream = loaded
+    stream.set_looping(1)
+    stream.set_inaudible_behavior(1, 0)
 
-        print(
-            f"[Audio] bgs_play: Mix_LoadWAV failed for {path}: "
-            f"{_mix.Mix_GetError().decode('utf-8', 'replace')}",
-            file=sys.stderr,
-        )
-        return
+    handle = _soloud.play(stream, vol, 0.0, 1)
+    _soloud.set_inaudible_behavior(handle, 1, 0)
+    _soloud.set_relative_play_speed(handle, spd)
+    if start_pos > 0:
+        _soloud.seek(handle, start_pos / _RGSS_SAMPLE_RATE)
+    _soloud.set_pause(handle, 0)
 
-    _bgs_name = name
-    _bgs_volume = volume
-    _bgs_pitch = pitch
-
-    _mix.Mix_VolumeChunk(_bgs_chunk, _scale_volume(volume))
-    _bgs_channel = _mix.Mix_PlayChannel(0, _bgs_chunk, -1)
+    _bgs_stream = stream
+    _bgs_handle = handle
+    _bgs_key = key
+    _bgs_volume = vol
 
 
 def bgs_stop() -> None:
     """Stop BGS playback."""
-    global _bgs_chunk, _bgs_name
-    if not _initialized:
+    global _bgs_stream, _bgs_handle, _bgs_key
+    if not _initialized or _soloud is None:
         return
-    _mix.Mix_HaltChannel(0)
-    if _bgs_chunk:
-        _mix.Mix_FreeChunk(_bgs_chunk)
-        _bgs_chunk = None
-    _bgs_name = None
+    _retire_stream(_bgs_handle, _bgs_stream)
+    _bgs_handle = 0
+    _bgs_stream = None
+    _bgs_key = None
 
 
 def bgs_fade(time_ms: int) -> None:
     """Fade out BGS over *time_ms* milliseconds."""
-    global _bgs_chunk, _bgs_name
-    if not _initialized:
+    global _bgs_stream, _bgs_handle, _bgs_key
+    if not _initialized or _soloud is None:
         return
-    _mix.Mix_FadeOutChannel(0, int(time_ms))
-    _bgs_name = None
+    if not _bgs_handle or _bgs_stream is None:
+        return
+    secs = max(0.0, float(time_ms) / 1000.0)
+    if secs <= 0.0:
+        bgs_stop()
+        return
+    _soloud.fade_volume(_bgs_handle, 0.0, secs)
+    _soloud.schedule_stop(_bgs_handle, secs)
+    _fading_streams.append((_bgs_handle, _bgs_stream))
+    _bgs_handle = 0
+    _bgs_stream = None
+    _bgs_key = None
 
 
 def bgs_pos() -> int:
-    """Get BGS playback position (ogg/wav only). Returns 0 if not supported."""
-    return 0
+    """Get BGS playback position in RGSS3 sample frames (0 if stopped)."""
+    if not _initialized or _soloud is None or not _bgs_handle:
+        return 0
+    if not _soloud.is_valid_voice_handle(_bgs_handle):
+        return 0
+    pos_sec = _soloud.get_stream_position(_bgs_handle)
+    return max(0, int(pos_sec * _RGSS_SAMPLE_RATE))
 
 
 # ---------------------------------------------------------------------------
@@ -417,71 +571,66 @@ def bgs_pos() -> int:
 # ---------------------------------------------------------------------------
 
 def me_play(name: str, volume: int = 100, pitch: int = 100) -> None:
-    """Start ME playback. BGM is temporarily stopped and auto-resumes after."""
-    global _me_music, _me_name, _bgm_music
-    if not _initialized:
+    """Start ME playback. BGM is paused and auto-resumes when the ME finishes."""
+    global _me_stream, _me_handle, _bgm_paused_for_me
+    if not _initialized or _soloud is None:
         return
 
-    # Stop current ME if any.
-    if _me_name is not None:
-        _mix.Mix_HaltMusic()
-        if _me_music:
-            _mix.Mix_FreeMusic(_me_music)
-            _me_music = None
-        _me_name = None
+    # Stop any currently playing ME first.
+    if _me_handle or _me_stream is not None:
+        _retire_stream(_me_handle, _me_stream)
+        _me_handle = 0
+        _me_stream = None
 
     if not name:
+        _resume_bgm_after_me(fade_in_sec=0.0)
         return
 
-    path = _resolve_path(name)
-    if path is None:
+    loaded = _load_stream(name)
+    if loaded is None:
+        _resume_bgm_after_me(fade_in_sec=0.0)
         return
 
-    # Pause BGM (don't free it — ME hook will resume).
-    if _bgm_music and _bgm_name:
-        _mix.Mix_PauseMusic()
+    _, stream = loaded
+    stream.set_looping(0)
 
-    _me_music = _mix.Mix_LoadMUS(path.encode("utf-8"))
-    if not _me_music:
-        import sys
+    # Pause BGM while the ME plays.
+    if _bgm_handle and _soloud.is_valid_voice_handle(_bgm_handle) and not _bgm_paused_for_me:
+        _soloud.set_pause(_bgm_handle, 1)
+        _bgm_paused_for_me = True
 
-        print(
-            f"[Audio] me_play: Mix_LoadMUS failed for {path}: "
-            f"{_mix.Mix_GetError().decode('utf-8', 'replace')}",
-            file=sys.stderr,
-        )
-        # Resume BGM since ME couldn't play.
-        if _bgm_music and _bgm_name:
-            _mix.Mix_ResumeMusic()
-        return
+    vol = _clamp_volume(volume)
+    spd = _clamp_pitch(pitch)
+    handle = _soloud.play(stream, vol, 0.0, 1)
+    _soloud.set_relative_play_speed(handle, spd)
+    _soloud.set_pause(handle, 0)
 
-    _me_name = name
-    _mix.Mix_VolumeMusic(_scale_volume(volume))
-    _mix.Mix_PlayMusic(_me_music, 1)  # play once
+    _me_stream = stream
+    _me_handle = handle
 
 
 def me_stop() -> None:
-    """Stop ME playback and resume BGM."""
-    global _me_music, _me_name
-    if not _initialized:
+    """Stop ME playback and resume BGM immediately."""
+    global _me_stream, _me_handle
+    if not _initialized or _soloud is None:
         return
-    if _me_name is not None:
-        _mix.Mix_HaltMusic()
-        if _me_music:
-            _mix.Mix_FreeMusic(_me_music)
-            _me_music = None
-        _me_name = None
-        _resume_bgm()
+    if _me_handle or _me_stream is not None:
+        _retire_stream(_me_handle, _me_stream)
+        _me_handle = 0
+        _me_stream = None
+    _resume_bgm_after_me(fade_in_sec=0.0)
 
 
 def me_fade(time_ms: int) -> None:
-    """Fade out ME over *time_ms* milliseconds."""
-    global _me_music, _me_name
-    if not _initialized:
+    """Fade out ME over *time_ms* milliseconds (BGM resumes once done)."""
+    if not _initialized or _soloud is None or not _me_handle:
         return
-    if _me_name is not None:
-        _mix.Mix_FadeOutMusic(int(time_ms))
-        # The music-finished hook will free _me_music and resume BGM.
+    secs = max(0.0, float(time_ms) / 1000.0)
+    if secs <= 0.0:
+        me_stop()
+        return
+    _soloud.fade_volume(_me_handle, 0.0, secs)
+    _soloud.schedule_stop(_me_handle, secs)
 
 
 # ---------------------------------------------------------------------------
@@ -489,48 +638,33 @@ def me_fade(time_ms: int) -> None:
 # ---------------------------------------------------------------------------
 
 def se_play(name: str, volume: int = 80, pitch: int = 100) -> None:
-    """Play a sound effect on a free SE channel."""
-    if not _initialized:
-        return
-    if not name:
+    """Play a sound effect with real-time pitch and rapid-repeat debouncing."""
+    if not _initialized or _soloud is None or not name:
         return
 
-    path = _resolve_path(name)
-    if path is None:
+    loaded = _load_wav(name)
+    if loaded is None:
         return
+    key, wav = loaded
 
-    # Cache chunks by path for performance.
-    chunk = _se_cache.get(path)
-    if chunk is None:
-        chunk = _mix.Mix_LoadWAV(path.encode("utf-8"))
-        if not chunk:
-            import sys
+    now = time.monotonic()
+    if now - _se_last_play.get(key, 0.0) < _SE_DEBOUNCE_SEC:
+        return
+    _se_last_play[key] = now
 
-            print(
-                f"[Audio] se_play: Mix_LoadWAV failed for {path}: "
-                f"{_mix.Mix_GetError().decode('utf-8', 'replace')}",
-                file=sys.stderr,
-            )
-            return
-        _se_cache[path] = chunk
-
-    # Set per-play volume on the chunk BEFORE playing so it doesn't
-    # blast at full volume (128) before the channel volume takes effect.
-    # Chunks are cached, but we set the volume every time before playing,
-    # so the value is always correct for the current call.
-    vol = _scale_volume(volume)
-    _mix.Mix_VolumeChunk(chunk, vol)
-    # Play on first free SE channel (>= _SE_CHANNEL_START).
-    _mix.Mix_PlayChannel(-1, chunk, 0)
+    vol = _clamp_volume(volume)
+    spd = _clamp_pitch(pitch)
+    handle = _soloud.play(wav, vol, 0.0, 1)
+    _soloud.set_relative_play_speed(handle, spd)
+    _soloud.set_pause(handle, 0)
 
 
 def se_stop() -> None:
-    """Stop all SE playback."""
-    if not _initialized:
+    """Stop all active SE playback."""
+    if not _initialized or _soloud is None:
         return
-    # Halt all channels except the BGS channel (0).
-    for ch in range(_SE_CHANNEL_START, _SE_CHANNEL_START + _SE_CHANNELS):
-        _mix.Mix_HaltChannel(ch)
+    for wav in _se_cache.values():
+        _soloud.stop_audio_source(wav)
 
 
 # ---------------------------------------------------------------------------
@@ -538,9 +672,5 @@ def se_stop() -> None:
 # ---------------------------------------------------------------------------
 
 def setup_midi() -> None:
-    """Prepare MIDI playback (RGSS3 ``Audio.setup_midi``).
-
-    SDL_mixer handles MIDI natively via Timidity on Windows, so this is a
-    no-op. Called by ``SceneManager.run`` if ``$data_system.opt_use_midi``.
-    """
+    """Prepare MIDI playback (RGSS3 ``Audio.setup_midi`` — no-op under Urusai)."""
     pass

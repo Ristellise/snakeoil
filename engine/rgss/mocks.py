@@ -144,7 +144,7 @@ class Sound(RubyObject):
 class Audio:
     """RGSS Audio module — BGM/BGS/ME/SE playback.
 
-    Delegates to :mod:`engine.core.audio` (SDL_mixer) for real playback.
+    Delegates to :mod:`engine.core.audio` (Urusai / SoLoud) for real playback.
     """
 
     @staticmethod

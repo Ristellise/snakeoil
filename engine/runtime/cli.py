@@ -174,7 +174,7 @@ def main() -> None:
         set_tas(TASPlayer(args.tas))
         print(f"WINPID {os.getpid()}", flush=True)
 
-    # Initialize the audio engine (SDL_mixer) unless batch-rendering maps.
+    # Initialize the audio engine (Urusai / SoLoud) unless batch-rendering maps.
     if not args.render_map:
         from engine.core import audio
         audio.init()

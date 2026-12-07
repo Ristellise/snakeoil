@@ -141,8 +141,9 @@ class Graphics(metaclass=_GraphicsMeta):
         _state._frame_count += 1
         Graphics._props["frame_count"] = _state._frame_count
 
-        from engine.core import debug_hud
+        from engine.core import audio, debug_hud
 
+        audio.update()
         debug_hud.begin_render()
 
         # --- Rendering ---
