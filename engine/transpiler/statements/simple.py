@@ -131,7 +131,16 @@ class _SimpleStatements:
 
     def visit_super(self, node: Node) -> WalkResult:
         """Ruby ``super`` (no parens) — forwards current method args to parent's same method."""
-        args = [ast.Name(id=p, ctx=ast.Load()) for p in self._current_method_params]
+        args: list[ast.expr] = [
+            ast.Name(id=p, ctx=ast.Load()) for p in self._current_method_params
+        ]
+        if self._current_method_vararg:
+            args.append(
+                ast.Starred(
+                    value=ast.Name(id=self._current_method_vararg, ctx=ast.Load()),
+                    ctx=ast.Load(),
+                )
+            )
         return ast.Expr(
             value=ast.Call(
                 func=ast.Attribute(

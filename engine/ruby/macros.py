@@ -56,6 +56,19 @@ def _install_in_caller(names: list[str], reader: bool, writer: bool) -> None:
                 cls_dict[setter_name] = _make_setter_method(name)
 
 
+class _RubyAttrProperty(property):
+    """Property supporting both instance attrs and singleton-class attrs (``class << Mod``)."""
+
+    def __init__(self, fget: Any = None, fset: Any = None, *, key: str) -> None:
+        super().__init__(fget, fset)
+        self._key = key
+
+    def __get__(self, obj: Any, objtype: Any = None) -> Any:
+        if obj is None and objtype is not None:
+            return _make_callable(objtype.__dict__.get(self._key))
+        return super().__get__(obj, objtype)
+
+
 def _make_reader(name: str) -> Any:
     """Create a read-only property returning ``None`` for unset attrs.
 
@@ -66,7 +79,7 @@ def _make_reader(name: str) -> Any:
     def getter(self: Any) -> Any:
         return _make_callable(self.__dict__.get(key))
 
-    return property(getter)
+    return _RubyAttrProperty(getter, key=key)
 
 
 def _make_writer(name: str) -> Any:
@@ -76,7 +89,7 @@ def _make_writer(name: str) -> Any:
     def setter(self: Any, value: Any) -> None:
         self.__dict__[key] = value
 
-    return property(None, setter)
+    return _RubyAttrProperty(None, setter, key=key)
 
 
 def _make_accessor(name: str) -> Any:
@@ -97,7 +110,7 @@ def _make_accessor(name: str) -> Any:
         else:
             self.__dict__[key] = value
 
-    return property(getter, setter)
+    return _RubyAttrProperty(getter, setter, key=key)
 
 
 def _make_setter_method(name: str) -> Any:

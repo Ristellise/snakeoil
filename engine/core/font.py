@@ -191,6 +191,31 @@ class Font(metaclass=_FontMeta):
         """``len(font)`` returns the font size (transpiler routes ``.size`` → ``len``)."""
         return self._data.get("size", 0)
 
+    def dup(self) -> Font:
+        """Ruby ``Object#dup`` — return an independent copy of this Font."""
+        f = Font.__new__(Font)
+        d = self._data
+        name_val = d.get("name", Font._default_name)
+        color_val = d.get("color")
+        out_color_val = d.get("out_color")
+        object.__setattr__(
+            f,
+            "_data",
+            {
+                "name": list(name_val) if isinstance(name_val, list) else name_val,
+                "size": d.get("size", Font._default_size),
+                "bold": bool(d.get("bold", False)),
+                "italic": bool(d.get("italic", False)),
+                "outline": bool(d.get("outline", True)),
+                "shadow": bool(d.get("shadow", False)),
+                "color": Color(color_val) if color_val is not None else Color(255, 255, 255, 255),
+                "out_color": Color(out_color_val) if out_color_val is not None else Color(0, 0, 0, 128),
+            },
+        )
+        return f
+
+    clone = dup
+
     def __call__(self, *a: Any, **k: Any) -> Font:
         """Return self so transpiled ``bitmap.font()`` works without wrapping."""
         return self

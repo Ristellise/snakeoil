@@ -45,6 +45,7 @@ class SnakeOilTranspilerBase:
         self._local_scope: list[set[str]] = []
         # Current method's parameter names (for `super` forwarding).
         self._current_method_params: list[str] = []
+        self._current_method_vararg: str | None = None
         # Current method's Python name (for `super` — calls parent's same method).
         self._current_method_name: str = "__init__"
         # class name -> set of constant names defined at class-body level (persists across files).
@@ -343,15 +344,23 @@ class SnakeOilTranspilerBase:
         """
         params_node = block_node.child_by_field_name("parameters")
         args: list[ast.arg] = []
+        post_splat_args: list[ast.arg] = []
+        has_splat = False
         if params_node:
             for child in params_node.children:
-                if child.type == "identifier":
-                    args.append(ast.arg(arg=self.sanitize_name(self.get_text(child))))
+                if child.type == "splat_parameter":
+                    has_splat = True
+                elif child.type == "identifier":
+                    a = ast.arg(arg=self.sanitize_name(self.get_text(child)))
+                    if has_splat:
+                        post_splat_args.append(a)
+                    else:
+                        args.append(a)
         body_node = block_node.child_by_field_name("body")
         if not body_node:
             return None
         children = (
-            [c for c in body_node.children if c.is_named]
+            [c for c in body_node.children if c.is_named and c.type != "comment"]
             if body_node.type in ("block_body", "body_statement")
             else [body_node]
         )
@@ -362,6 +371,8 @@ class SnakeOilTranspilerBase:
         # not implicit-self method calls (e.g. {|i| i} → lambda i: i, not self.i())
         block_params: set[str] = set()
         for a in args:
+            block_params.add(a.arg)
+        for a in post_splat_args:
             block_params.add(a.arg)
         self._local_scope.append(block_params)
         try:
@@ -394,7 +405,47 @@ class SnakeOilTranspilerBase:
             self._local_scope.pop()
         if not isinstance(expr, ast.expr):
             return None
-        block_vararg = ast.arg(arg="_block_extra") if not args else None
+        if has_splat and post_splat_args:
+            n_post = len(post_splat_args)
+            inner_lam = ast.Lambda(
+                args=ast.arguments(
+                    posonlyargs=[],
+                    args=post_splat_args,
+                    vararg=None,
+                    kwonlyargs=[],
+                    kw_defaults=[],
+                    defaults=[],
+                ),
+                body=expr,
+            )
+            call_inner = ast.Call(
+                func=inner_lam,
+                args=[
+                    ast.Starred(
+                        value=ast.Subscript(
+                            value=ast.Name(id="_block_extra", ctx=ast.Load()),
+                            slice=ast.Slice(
+                                lower=ast.Constant(value=-n_post), upper=None
+                            ),
+                            ctx=ast.Load(),
+                        ),
+                        ctx=ast.Load(),
+                    )
+                ],
+                keywords=[],
+            )
+            return ast.Lambda(
+                args=ast.arguments(
+                    posonlyargs=[],
+                    args=args,
+                    vararg=ast.arg(arg="_block_extra"),
+                    kwonlyargs=[],
+                    kw_defaults=[],
+                    defaults=[],
+                ),
+                body=call_inner,
+            )
+        block_vararg = ast.arg(arg="_block_extra") if (not args or has_splat) else None
         return ast.Lambda(
             args=ast.arguments(
                 posonlyargs=[],

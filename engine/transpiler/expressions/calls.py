@@ -558,7 +558,164 @@ class _CallExpressions:
                 ),
                 body=body,
             )
-        return self.resolve_expression(inner)
+        expr = self.resolve_expression(inner)
+        return ast.Starred(
+            value=ast.IfExp(
+                test=ast.Compare(
+                    left=expr,
+                    ops=[ast.IsNot()],
+                    comparators=[ast.Constant(value=None)],
+                ),
+                body=ast.Tuple(elts=[expr], ctx=ast.Load()),
+                orelse=ast.Tuple(elts=[], ctx=ast.Load()),
+            ),
+            ctx=ast.Load(),
+        )
+
+    def _resolve_lambda(self, node: Node) -> ast.expr:
+        """Ruby 1.9 stabby lambda: ``-> { ... }`` or ``->(a, b = 0) { ... }``."""
+        params_node = node.child_by_field_name("parameters")
+        args: list[ast.arg] = []
+        defaults: list[ast.expr] = []
+        vararg: ast.arg | None = None
+        param_names: set[str] = set()
+
+        if params_node:
+            for child in params_node.children:
+                if child.type == "identifier":
+                    pname = self.sanitize_name(self.get_text(child))
+                    args.append(ast.arg(arg=pname))
+                    param_names.add(pname)
+                elif child.type == "optional_parameter":
+                    name_n = child.child_by_field_name("name")
+                    val_n = child.child_by_field_name("value")
+                    if name_n is not None:
+                        pname = self.sanitize_name(self.get_text(name_n))
+                        args.append(ast.arg(arg=pname))
+                        param_names.add(pname)
+                        defaults.append(
+                            self.resolve_expression(val_n)
+                            if val_n is not None
+                            else ast.Constant(value=None)
+                        )
+                elif child.type == "splat_parameter":
+                    ident = next(
+                        (c for c in child.children if c.type == "identifier"), None
+                    )
+                    vname = (
+                        self.sanitize_name(self.get_text(ident))
+                        if ident is not None
+                        else "_splat_args"
+                    )
+                    vararg = ast.arg(arg=vname)
+                    param_names.add(vname)
+                elif child.type == "block_parameter":
+                    ident = next(
+                        (c for c in child.children if c.type == "identifier"), None
+                    )
+                    if ident is not None:
+                        pname = self.sanitize_name(self.get_text(ident))
+                        args.append(ast.arg(arg=pname))
+                        defaults.append(ast.Constant(value=None))
+                        param_names.add(pname)
+
+        block_node = node.child_by_field_name("body")
+        body_node = (
+            block_node.child_by_field_name("body") if block_node is not None else None
+        )
+        children: list[Node] = []
+        if body_node is not None:
+            if body_node.type in ("block_body", "body_statement"):
+                children = [
+                    c
+                    for c in body_node.children
+                    if c.is_named and c.type != "comment"
+                ]
+            elif body_node.type != "comment":
+                children = [body_node]
+
+        in_class_body = not self._in_method and bool(self.current_class_name)
+        ctx_kind = "method" if in_class_body else "block"
+        self._context_stack.append(ctx_kind)
+        if body_node is not None:
+            self._collect_locals(body_node, param_names)
+        self._local_scope.append(param_names)
+        try:
+            exprs: list[ast.expr] = []
+            for ch in children:
+                if ch.type == "assignment":
+                    left = ch.child_by_field_name("left")
+                    right = ch.child_by_field_name("right")
+                    if left is not None and left.type == "element_reference":
+                        nc = [c for c in left.children if c.is_named]
+                        recv = self.resolve_expression(nc[0])
+                        idx = (
+                            self.resolve_expression(nc[1])
+                            if len(nc) > 1
+                            else ast.Constant(value=None)
+                        )
+                        val = self.resolve_expression(right)
+                        exprs.append(
+                            ast.Call(
+                                func=ast.Name(id="_aset", ctx=ast.Load()),
+                                args=[recv, idx, val],
+                                keywords=[],
+                            )
+                        )
+                    else:
+                        exprs.append(self.resolve_expression(ch))
+                else:
+                    exprs.append(self.resolve_expression(ch))
+        finally:
+            self._context_stack.pop()
+            self._local_scope.pop()
+
+        if not exprs:
+            body_expr: ast.expr = ast.Constant(value=None)
+        elif len(exprs) == 1:
+            body_expr = exprs[0]
+        else:
+            body_expr = ast.Subscript(
+                value=ast.Tuple(elts=exprs, ctx=ast.Load()),
+                slice=ast.Constant(value=-1),
+                ctx=ast.Load(),
+            )
+
+        if in_class_body and self.current_class_name:
+            body_expr = ast.Call(
+                func=ast.Lambda(
+                    args=ast.arguments(
+                        posonlyargs=[],
+                        args=[ast.arg(arg="self")],
+                        vararg=None,
+                        kwonlyargs=[],
+                        kw_defaults=[],
+                        defaults=[],
+                    ),
+                    body=body_expr,
+                ),
+                args=[ast.Name(id=self.current_class_name, ctx=ast.Load())],
+                keywords=[],
+            )
+
+        if vararg is None and not args:
+            vararg = ast.arg(arg="_block_extra")
+        lam = ast.Lambda(
+            args=ast.arguments(
+                posonlyargs=[],
+                args=args,
+                vararg=vararg,
+                kwonlyargs=[],
+                kw_defaults=[],
+                defaults=defaults,
+            ),
+            body=body_expr,
+        )
+        return ast.Call(
+            func=ast.Name(id="proc", ctx=ast.Load()),
+            args=[lam],
+            keywords=[],
+        )
 
     def _resolve_yield(self, node: Node) -> ast.expr:
         # --- yield ---

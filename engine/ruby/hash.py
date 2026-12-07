@@ -201,6 +201,83 @@ class Hash(dict):
             return e.value
         return h
 
+    def delete_if(self, func: Callable[..., Any] | None = None) -> Hash:
+        """Ruby ``Hash#delete_if`` — delete entries in place where block is truthy; return self."""
+        from .functions import _ruby_truthy
+
+        if func is None:
+            return self
+        try:
+            for k, v in list(self.items()):
+                try:
+                    try:
+                        drop = func(k, v)
+                    except TypeError:
+                        drop = func(Array([k, v]))
+                except NextFromBlock as e:
+                    drop = e.value
+                if _ruby_truthy(drop):
+                    self.pop(k, None)
+        except BreakFromBlock as e:
+            return e.value
+        return self
+
+    def reject_bang(self, func: Callable[..., Any] | None = None) -> Hash | None:
+        """Ruby ``Hash#reject!`` — delete entries in place; return self or ``None`` if unchanged."""
+        before = len(self)
+        self.delete_if(func)
+        return self if len(self) != before else None
+
+    def keep_if(self, func: Callable[..., Any] | None = None) -> Hash:
+        """Ruby ``Hash#keep_if`` — keep entries in place where block is truthy; return self."""
+        from .functions import _ruby_truthy
+
+        if func is None:
+            return self
+        try:
+            for k, v in list(self.items()):
+                try:
+                    try:
+                        keep = func(k, v)
+                    except TypeError:
+                        keep = func(Array([k, v]))
+                except NextFromBlock as e:
+                    keep = e.value
+                if not _ruby_truthy(keep):
+                    self.pop(k, None)
+        except BreakFromBlock as e:
+            return e.value
+        return self
+
+    def select_bang(self, func: Callable[..., Any] | None = None) -> Hash | None:
+        """Ruby ``Hash#select!`` — keep entries in place; return self or ``None`` if unchanged."""
+        before = len(self)
+        self.keep_if(func)
+        return self if len(self) != before else None
+
+    def find(self, func: Callable[..., Any] | None = None) -> Array | None:
+        """Ruby ``Enumerable#find`` / ``detect`` on Hash — return ``[k, v]`` or ``None``."""
+        from .functions import _ruby_truthy
+
+        if func is None:
+            return None
+        try:
+            for k, v in list(self.items()):
+                try:
+                    try:
+                        matched = func(k, v)
+                    except TypeError:
+                        matched = func(Array([k, v]))
+                except NextFromBlock as e:
+                    matched = e.value
+                if _ruby_truthy(matched):
+                    return Array([k, v])
+        except BreakFromBlock as e:
+            return e.value
+        return None
+
+    detect = find
+
     def any(self, func: Callable[..., Any] | None = None) -> bool:
         """Ruby ``Hash#any?`` — True if any entry exists or matches block."""
         from .functions import _ruby_truthy

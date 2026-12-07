@@ -10,8 +10,9 @@ from typing import TYPE_CHECKING, Any
 
 from engine.debug_stub import stub_log
 from engine.ruby.macros import attr_accessor
-from engine.ruby.metaprogramming import RubyObject
+from engine.ruby.metaprogramming import RubyClassMeta, RubyObject
 from engine.ruby.rb_io import Dir, File, FileTest, _get_saves_dir, _is_save_relative_path, _resolve_game_path  # noqa: F401
+from engine.ruby.string import RubyString
 
 if TYPE_CHECKING:
     pass
@@ -141,7 +142,7 @@ class Sound(RubyObject):
         pass
 
 
-class Audio:
+class Audio(metaclass=RubyClassMeta):
     """RGSS Audio module — BGM/BGS/ME/SE playback.
 
     Delegates to :mod:`engine.core.audio` (Urusai / SoLoud) for real playback.
@@ -276,7 +277,12 @@ class RPG:
                 Audio.bgm_stop()
                 RPG.BGM._last = RPG.BGM()
             else:
-                Audio.bgm_play("Audio/BGM/" + str(self._name), int(self._volume), int(self._pitch), int(pos))
+                Audio.bgm_play(
+                    RubyString("Audio/BGM/" + str(self._name)),
+                    int(self._volume),
+                    int(self._pitch),
+                    int(pos),
+                )
                 RPG.BGM._last = self.clone()
 
         def replay(self) -> None:
@@ -320,7 +326,12 @@ class RPG:
                 Audio.bgs_stop()
                 RPG.BGS._last = RPG.BGS()
             else:
-                Audio.bgs_play("Audio/BGS/" + str(self._name), int(self._volume), int(self._pitch), int(pos))
+                Audio.bgs_play(
+                    RubyString("Audio/BGS/" + str(self._name)),
+                    int(self._volume),
+                    int(self._pitch),
+                    int(pos),
+                )
                 RPG.BGS._last = self.clone()
 
         def replay(self) -> None:
@@ -358,7 +369,11 @@ class RPG:
             if not self._name:
                 Audio.me_stop()
             else:
-                Audio.me_play("Audio/ME/" + str(self._name), int(self._volume), int(self._pitch))
+                Audio.me_play(
+                    RubyString("Audio/ME/" + str(self._name)),
+                    int(self._volume),
+                    int(self._pitch),
+                )
 
         @classmethod
         def stop(cls) -> None:
@@ -378,7 +393,11 @@ class RPG:
 
         def play(self) -> None:
             if self._name:
-                Audio.se_play("Audio/SE/" + str(self._name), int(self._volume), int(self._pitch))
+                Audio.se_play(
+                    RubyString("Audio/SE/" + str(self._name)),
+                    int(self._volume),
+                    int(self._pitch),
+                )
 
         @classmethod
         def stop(cls) -> None:

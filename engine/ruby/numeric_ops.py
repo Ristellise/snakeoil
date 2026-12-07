@@ -2,7 +2,47 @@
 
 from __future__ import annotations
 
+from fractions import Fraction as _Fraction
 from typing import Any
+
+
+class Rational(_Fraction):
+    """Ruby ``Rational`` — exact rational number subclassing ``fractions.Fraction``."""
+
+    def __new__(cls, numerator: Any = 0, denominator: Any = None) -> Rational:
+        if denominator is None:
+            return super().__new__(cls, numerator)
+        if isinstance(numerator, float) or isinstance(denominator, float):
+            return super().__new__(
+                cls, _Fraction(numerator) / _Fraction(denominator)
+            )
+        return super().__new__(cls, numerator, denominator)
+
+    def to_f(self) -> float:
+        return float(self)
+
+    def to_i(self) -> int:
+        return int(self)
+
+    def to_r(self) -> Rational:
+        return self
+
+    def to_s(self) -> Any:
+        from .string import RubyString
+
+        return RubyString(f"{self.numerator}/{self.denominator}")
+
+    def rationalize(self, *_args: Any) -> Rational:
+        return self
+
+
+def _ruby_eq(a: Any, b: Any) -> bool:
+    """Ruby ``==`` where booleans never equal integers (``false != 0``, ``true != 1``)."""
+    a_bool = isinstance(a, bool) or type(a).__name__ == "_CallableBool"
+    b_bool = isinstance(b, bool) or type(b).__name__ == "_CallableBool"
+    if a_bool != b_bool:
+        return False
+    return bool(a == b)
 
 
 def _ruby_truthy(value: Any) -> bool:
@@ -126,6 +166,10 @@ def _to_s(recv: Any) -> Any:
         from .string import RubyString
 
         return RubyString("")
+    if isinstance(recv, type):
+        from .string import RubyString
+
+        return RubyString(recv.__name__.replace("__", "::"))
     m = getattr(recv, "to_s", None)
     if callable(m):
         return m()

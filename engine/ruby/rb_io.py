@@ -139,33 +139,41 @@ class File(metaclass=RubyClassMeta):
                 name = root if root else name
             elif name.endswith(sfx) and len(sfx) <= len(name):
                 name = name[: -len(sfx)]
-        return name
+        from .string import RubyString
+
+        return RubyString(name)
 
     @staticmethod
     def dirname(filename: str) -> str:
         """Ruby ``File.dirname(path)`` — directory part of a path."""
         import os
 
+        from .string import RubyString
+
         d = os.path.dirname(str(filename).replace("\\", "/"))
-        return d if d else "."
+        return RubyString(d if d else ".")
 
     @staticmethod
     def extname(filename: str) -> str:
         """Ruby ``File.extname(path)`` — the extension including dot, or ""."""
         import os
 
+        from .string import RubyString
+
         name = os.path.basename(str(filename).replace("\\", "/"))
         # Ruby: dotfiles like ".bar" return ""; only the last extension
         if name.startswith("."):
-            return ""
+            return RubyString("")
         root, ext = os.path.splitext(name)
-        return ext
+        return RubyString(ext)
 
     @staticmethod
     def join(*args: str) -> str:
         """Ruby ``File.join(parts...)`` — join path components with "/"."""
+        from .string import RubyString
+
         parts = [str(a) for a in args if a is not None and str(a) != ""]
-        return "/".join(p.strip("/") for p in parts)
+        return RubyString("/".join(p.strip("/") for p in parts))
 
     @staticmethod
     def expand_path(path: str, default_dir: str | None = None) -> str:

@@ -79,6 +79,12 @@ class Array(list):
         # Contents already populated in __new__; suppress list.__init__.
         pass
 
+    def __setitem__(self, index: Any, value: Any) -> None:
+        """Ruby ``Array#[]=`` — auto-extend with ``None`` when ``index >= len``."""
+        if isinstance(index, int) and index >= len(self):
+            self.extend([None] * (index - len(self) + 1))
+        super().__setitem__(index, value)
+
     def __getattr__(self, name: str) -> Any:
         """Remap ``foo_is``/``foo_bang`` → ``foo`` (Ruby ``?``/``!`` suffixes)."""
         from engine.ruby.metaprogramming import _remap_bang_is

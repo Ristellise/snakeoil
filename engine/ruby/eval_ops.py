@@ -38,7 +38,12 @@ def _eval_in_context(code_or_block: Any, target: Any = None, depth: int = 2) -> 
         return None
     from engine.transpiler import SnakeOilTranspiler
 
-    py_code = SnakeOilTranspiler().compile_source(str(code_or_block).encode("utf-8"))
+    transpiler = SnakeOilTranspiler()
+    if target is not None:
+        transpiler.current_class_name = (
+            target.__name__ if isinstance(target, type) else type(target).__name__
+        )
+    py_code = transpiler.compile_source(str(code_or_block).encode("utf-8"))
     exec_globals = dict(frame.f_globals)
     local_ns: dict[str, Any] = dict(frame.f_locals)
     if target is not None:

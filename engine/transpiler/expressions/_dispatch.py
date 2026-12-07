@@ -79,6 +79,7 @@ _RESOLVE_DISPATCH: dict[str, str] = {
     "rescue_modifier": "_resolve_rescue_modifier",
     # --- calls / subscripts / yield ---
     "call": "_resolve_call",
+    "lambda": "_resolve_lambda",
     "element_reference": "_resolve_element_reference",
     "splat_argument": "_resolve_splat_argument",
     "block_argument": "_resolve_block_argument",

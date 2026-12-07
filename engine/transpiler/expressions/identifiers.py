@@ -23,7 +23,7 @@ _GLOBAL_FUNCS = {
     "abort", "at_exit", "binding", "freeze", "dup", "clone",
     "format", "gets", "select", "syscall", "system",
     "test", "trap", "warn", "Array", "Hash", "String",
-    "Integer", "Float", "Struct", "Enumerable", "Comparable",
+    "Integer", "Float", "Rational", "Struct", "Enumerable", "Comparable",
     "eval",
 }
 
@@ -277,10 +277,17 @@ class _IdentifierExpressions:
         # Ruby's bare `super` forwards the current method's arguments (unlike
         # `super()` with empty parens, which calls with no args). Matches
         # visit_super in _statements.py.
-        args = [
+        args: list[ast.expr] = [
             ast.Name(id=p, ctx=ast.Load())
             for p in self._current_method_params
         ]
+        if self._current_method_vararg:
+            args.append(
+                ast.Starred(
+                    value=ast.Name(id=self._current_method_vararg, ctx=ast.Load()),
+                    ctx=ast.Load(),
+                )
+            )
         return ast.Call(
             func=ast.Attribute(
                 value=ast.Call(

@@ -11,6 +11,7 @@ import sdl2.ext
 import sdl2.sdlttf as sdlttf
 
 from engine.builtin import Color, Rect
+from engine.ruby.metaprogramming import RubyClassMeta
 
 from .. import _state
 from ..font import Font
@@ -32,7 +33,7 @@ def _load_image_from_bytes(data: bytes) -> Any:
     return None
 
 
-class Bitmap:
+class Bitmap(metaclass=RubyClassMeta):
     """A pixel surface that can be drawn to and rendered as a texture.
 
     Can be created from a file path (loads an image) or from explicit
@@ -64,7 +65,9 @@ class Bitmap:
             ).contents
 
     def __getattr__(self, name: str) -> Any:
-        """Remap ``foo_is``/``foo_bang`` → ``foo`` (Ruby ``?``/``!`` suffixes)."""
+        """Return ``None`` for unset Ruby ``@ivar``s and remap ``?``/``!`` suffixes."""
+        if name.startswith("_") and not name.startswith("__"):
+            return None
         from engine.ruby.metaprogramming import _remap_bang_is
 
         return _remap_bang_is(self, name)

@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from ..core.block_iter import BreakFromBlock, NextFromBlock
-from .numeric_ops import _ruby_div, _ruby_truthy
+from .numeric_ops import _ruby_div, _ruby_eq, _ruby_truthy  # noqa: F401
 
 _POS_SPRINTF_RE = re.compile(r"%(\d+)\$([-+ #0]*\d*(?:\.\d+)?[diouxXeEfFgGaAcsp])")
 
@@ -142,6 +142,13 @@ def _ruby_slice(start: Any, end: Any, inclusive: bool = True) -> slice:
     if end == -1:
         return slice(start, None)
     return slice(start, end + 1)
+
+
+def _ruby_unpack_first(val: Any) -> Any:
+    """Ruby trailing-comma destructuring ``a, = expr`` (first element or value/None)."""
+    if isinstance(val, (list, tuple)):
+        return val[0] if val else None
+    return val
 
 
 def _aget(obj: Any, idx: Any) -> Any:
@@ -378,15 +385,33 @@ def ruby_eval(code: Any, *_args: Any) -> Any:
 
     explicit_toplevel = bool(_args and _args[0] is TOPLEVEL_BINDING)
     has_self = ("self" in merged_locals) and not explicit_toplevel
+    self_cls = (
+        merged_locals.get("self")
+        if has_self and isinstance(merged_locals.get("self"), type)
+        else None
+    )
+    is_class_body = (
+        not has_self
+        and not explicit_toplevel
+        and "__qualname__" in frame.f_locals
+        and "__module__" in frame.f_locals
+    )
+    eval_class_name = (
+        str(frame.f_locals["__qualname__"]).rsplit(".", 1)[-1]
+        if is_class_body
+        else (self_cls.__name__ if self_cls is not None else None)
+    )
     local_keys = frozenset(merged_locals.keys()) if has_self else frozenset()
-    cache_key = (src, has_self, local_keys)
+    cache_key = (src, has_self, eval_class_name, local_keys)
 
     entry = _eval_cache.get(cache_key)
     if entry is None:
         from engine.transpiler import SnakeOilTranspiler
 
         transpiler = SnakeOilTranspiler()
-        if has_self:
+        if eval_class_name is not None:
+            transpiler.current_class_name = eval_class_name
+        if has_self and self_cls is None:
             transpiler._context_stack.append("method")
             transpiler._local_scope.append(set(local_keys))
         body = transpiler.compile_to_body(src.encode())
@@ -402,9 +427,27 @@ def ruby_eval(code: Any, *_args: Any) -> Any:
             entry = ("exec", compiled)
         _eval_cache[cache_key] = entry
 
-    namespace = {**frame.f_globals, **merged_locals}
-
     kind, compiled = entry
+    if is_class_body:
+        if kind == "eval":
+            return eval(compiled, frame.f_globals, frame.f_locals)
+        exec(compiled, frame.f_globals, frame.f_locals)
+        return None
+
+    namespace = {**frame.f_globals, **merged_locals}
+    if self_cls is not None and eval_class_name is not None:
+        namespace[f"_base_{eval_class_name}"] = self_cls
+        before_vals = dict(namespace)
+        if kind == "eval":
+            return eval(compiled, namespace)
+        exec(compiled, namespace)
+        for k, v in namespace.items():
+            if (k.startswith("__") and k.endswith("__")) or k.startswith("_base_"):
+                continue
+            if k in before_vals and before_vals[k] is v:
+                continue
+            setattr(self_cls, k, v)
+        return None
     if kind == "eval":
         return eval(compiled, namespace)
     exec(compiled, namespace)

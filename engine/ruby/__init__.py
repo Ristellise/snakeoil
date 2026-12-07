@@ -64,8 +64,10 @@ from .functions import (
     _rescue,
     _round,
     _ruby_div,
+    _ruby_eq,
     _ruby_slice,
     _ruby_truthy,
+    _ruby_unpack_first,
     _self_ref,
     _step,
     _to_a,
@@ -121,6 +123,7 @@ from .metaprogramming import (
     instance_eval,
     module_eval,
 )
+from .numeric_ops import Rational
 from .rb_fiber import Fiber, FiberError
 from .rb_gc import GC
 from .rb_io import Dir, File, FileTest
@@ -171,6 +174,7 @@ __all__ = [
     "IOError",
     "IndexError",
     "Integer",
+    "Rational",
     "Kernel",
     "LocalJumpError",
     "Marshal",
@@ -247,8 +251,10 @@ __all__ = [
     "_rescue",
     "_round",
     "_ruby_div",
+    "_ruby_eq",
     "_ruby_slice",
     "_ruby_truthy",
+    "_ruby_unpack_first",
     "_self_ref",
     "_step",
     "_to_a",

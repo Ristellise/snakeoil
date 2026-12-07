@@ -78,6 +78,14 @@ class _KernelMethod:
     def _eval0(self) -> Any:
         return self._fn(_KERNEL_MAIN)
 
+    def __get__(self, obj: Any, objtype: Any = None) -> Any:
+        target = (
+            obj
+            if obj is not None
+            else (objtype if objtype is not None else _KERNEL_MAIN)
+        )
+        return lambda *args, **kwargs: self._fn(target, *args, **kwargs)
+
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         return self._fn(_KERNEL_MAIN, *args, **kwargs)
 
@@ -248,10 +256,11 @@ def _reopen_class(new_cls: type, base_cls: type) -> type:
             if k.startswith("__") or k.startswith("_base_") or k == "_self_ref_stub":
                 continue
             if callable(v) and not (k and k[0].isupper()):
+                km = _KernelMethod(v)
                 if not hasattr(RubyObject, k):
-                    setattr(RubyObject, k, v)
+                    setattr(RubyObject, k, km)
                 if caller_globals is not None:
-                    caller_globals[k] = _KernelMethod(v)
+                    caller_globals[k] = km
         # Second pass: propagate constants (evaluating `CONST = kernel_method`
         # where class-body resolution bound the unbound function directly).
         for k, v in list(vars(new_cls).items()):
@@ -348,8 +357,10 @@ class _RubyMethod:
     def to_proc(self) -> _RubyMethod:
         return self
 
-    def __getitem__(self, *args: Any) -> Any:
-        return self._fn(*args)
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, tuple):
+            return self._fn(*key)
+        return self._fn(key)
 
     def __eq__(self, other: object) -> bool:
         if isinstance(other, _RubyMethod):
@@ -521,6 +532,10 @@ class RubyClassMeta(type):
         if not name.startswith("_") and not isinstance(
             value, (classmethod, staticmethod, property)
         ):
+            existing = cls.__dict__.get(name)
+            if isinstance(existing, property) and hasattr(existing, "_key"):
+                type.__setattr__(cls, existing._key, value)
+                return
             setter = "set_" + name
             for klass in cls.__mro__:
                 raw_setter = klass.__dict__.get(setter)
@@ -535,6 +550,24 @@ class RubyClassMeta(type):
         """Return ``None`` for unset class/module ivars (``@var``/``@@var``) and remap ``?``/``!``."""
         if name.startswith("cls_") or (name.startswith("_") and not name.startswith("__")):
             return None
+        rgss_props = getattr(cls, "_RGSS_PROPS", None)
+        if rgss_props:
+            if name in rgss_props:
+                slot = "_rgss_" + name
+
+                def _rgss_getter(self: Any, _slot: str = slot) -> Any:
+                    from .callable_value import _make_callable
+
+                    return _make_callable(object.__getattribute__(self, _slot))
+
+                return _rgss_getter
+            if name.startswith("set_") and name[4:] in rgss_props:
+                slot = "_rgss_" + name[4:]
+
+                def _rgss_setter(self: Any, value: Any, _slot: str = slot) -> None:
+                    object.__setattr__(self, _slot, value)
+
+                return _rgss_setter
         if name.endswith("_is") and len(name) > 3:
             base = name[:-3]
         elif name.endswith("_bang") and len(name) > 5:
@@ -542,6 +575,19 @@ class RubyClassMeta(type):
         else:
             raise AttributeError(name)
         return type.__getattribute__(cls, base)
+
+    def __getitem__(cls, key: Any) -> Any:
+        for klass in cls.__mro__:
+            if "__getitem__" in klass.__dict__:
+                return cls.__getitem__(key)
+        raise TypeError(f"type {cls.__name__!r} is not subscriptable")
+
+    def __setitem__(cls, key: Any, value: Any) -> None:
+        for klass in cls.__mro__:
+            if "__setitem__" in klass.__dict__:
+                cls.__setitem__(key, value)
+                return
+        raise TypeError(f"type {cls.__name__!r} does not support item assignment")
 
 
 class RubyObject(metaclass=RubyClassMeta):

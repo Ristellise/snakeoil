@@ -25,11 +25,12 @@ def build_script_namespace(*, include_rgss: bool = True) -> dict[str, Any]:
     import engine.builtin as builtin
     import engine.ruby as ruby
     from engine.core import block_iter
+    from engine.ruby.eval_ops import _is_block
 
     if include_rgss:
         import engine.core as core
         import engine.rgss as rgss
-        from engine.win32 import Win32API
+        from engine.win32 import DL, Win32API
 
         rgss_mod: Any = core
     else:
@@ -99,6 +100,7 @@ def build_script_namespace(*, include_rgss: bool = True) -> dict[str, Any]:
         "Integer": ruby.Integer,
         "Float": ruby.Float,
         "Numeric": ruby.Numeric,
+        "Rational": ruby.Rational,
         "Object": ruby.Object,
         "NilClass": ruby.NilClass,
         "TrueClass": ruby.TrueClass,
@@ -129,6 +131,8 @@ def build_script_namespace(*, include_rgss: bool = True) -> dict[str, Any]:
         "_ruby_truthy": ruby._ruby_truthy,
         "_cmp": ruby._cmp,
         "_ruby_div": ruby._ruby_div,
+        "_ruby_eq": ruby._ruby_eq,
+        "_ruby_unpack_first": ruby._ruby_unpack_first,
         "_to_i": ruby._to_i,
         "_to_f": ruby._to_f,
         "_to_s": ruby._to_s,
@@ -175,6 +179,7 @@ def build_script_namespace(*, include_rgss: bool = True) -> dict[str, Any]:
         "_classmethod": ruby._classmethod,
         "_DeferredSelfNew": ruby._DeferredSelfNew,
         "_reopen_class": ruby._reopen_class,
+        "_is_block": _is_block,
         "instance_eval": ruby.instance_eval,
         "class_eval": ruby.class_eval,
         "module_eval": ruby.module_eval,
@@ -200,6 +205,7 @@ def build_script_namespace(*, include_rgss: bool = True) -> dict[str, Any]:
         ns.update(
             {
                 "Win32API": Win32API,
+            "DL": DL,
                 "Bitmap": core.Bitmap,
                 "Sprite": core.Sprite,
                 "Viewport": core.Viewport,

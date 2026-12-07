@@ -14,6 +14,25 @@ import ast
 from tree_sitter import Node
 
 
+def _is_non_bool_safe_const(expr: ast.expr) -> bool:
+    """Return True if *expr* is a constant that cannot collide with Python ``bool`` in ``==``."""
+    if isinstance(expr, ast.Constant):
+        v = expr.value
+        if isinstance(v, bool):
+            return False
+        if v is None or isinstance(v, str):
+            return True
+        if isinstance(v, (int, float)) and v not in (0, 1, 0.0, 1.0):
+            return True
+    if (
+        isinstance(expr, ast.Call)
+        and isinstance(expr.func, ast.Name)
+        and expr.func.id == "RubyString"
+    ):
+        return True
+    return False
+
+
 class _OperatorExpressions:
     """Mixin: operator/control-flow ``_resolve_*`` handlers for ``SnakeOilTranspiler``."""
 
@@ -212,9 +231,24 @@ class _OperatorExpressions:
                     break
 
         if op_text in ["==", "==="]:
-            return ast.Compare(left=left, ops=[ast.Eq()], comparators=[right])
+            if _is_non_bool_safe_const(left) or _is_non_bool_safe_const(right):
+                return ast.Compare(left=left, ops=[ast.Eq()], comparators=[right])
+            return ast.Call(
+                func=ast.Name(id="_ruby_eq", ctx=ast.Load()),
+                args=[left, right],
+                keywords=[],
+            )
         if op_text == "!=":
-            return ast.Compare(left=left, ops=[ast.NotEq()], comparators=[right])
+            if _is_non_bool_safe_const(left) or _is_non_bool_safe_const(right):
+                return ast.Compare(left=left, ops=[ast.NotEq()], comparators=[right])
+            return ast.UnaryOp(
+                op=ast.Not(),
+                operand=ast.Call(
+                    func=ast.Name(id="_ruby_eq", ctx=ast.Load()),
+                    args=[left, right],
+                    keywords=[],
+                ),
+            )
         if op_text == "<":
             return ast.Compare(left=left, ops=[ast.Lt()], comparators=[right])
         if op_text == ">":

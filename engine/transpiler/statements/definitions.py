@@ -107,6 +107,80 @@ class _DefinitionStatements:
             # class << self -> inline (methods become classmethods of current class)
             return body
 
+    @staticmethod
+    def _emit_base_assign(
+        name: str, base_expr: ast.expr, prev_class_name: str | None
+    ) -> list[ast.stmt]:
+        """Emit ``_base_<name> = ...`` (and publish to ``globals()`` when nested)."""
+        base_var_name = f"_base_{name}"
+        if prev_class_name:
+            prev_base = f"_base_{prev_class_name}"
+            lookup: ast.expr = ast.BoolOp(
+                op=ast.Or(),
+                values=[
+                    ast.Call(
+                        func=ast.Attribute(
+                            value=ast.Call(
+                                func=ast.Name(id="locals", ctx=ast.Load()),
+                                args=[],
+                                keywords=[],
+                            ),
+                            attr="get",
+                            ctx=ast.Load(),
+                        ),
+                        args=[ast.Constant(value=name)],
+                        keywords=[],
+                    ),
+                    ast.Call(
+                        func=ast.Name(id="getattr", ctx=ast.Load()),
+                        args=[
+                            ast.Name(id=prev_base, ctx=ast.Load()),
+                            ast.Constant(value=name),
+                            base_expr,
+                        ],
+                        keywords=[],
+                    ),
+                ],
+            )
+            assign_local = ast.Assign(
+                targets=[ast.Name(id=base_var_name, ctx=ast.Store())],
+                value=lookup,
+            )
+            publish_global = ast.Assign(
+                targets=[
+                    ast.Subscript(
+                        value=ast.Call(
+                            func=ast.Name(id="globals", ctx=ast.Load()),
+                            args=[],
+                            keywords=[],
+                        ),
+                        slice=ast.Constant(value=base_var_name),
+                        ctx=ast.Store(),
+                    )
+                ],
+                value=ast.Name(id=base_var_name, ctx=ast.Load()),
+            )
+            return [assign_local, publish_global]
+
+        return [
+            ast.Assign(
+                targets=[ast.Name(id=base_var_name, ctx=ast.Store())],
+                value=ast.Call(
+                    func=ast.Attribute(
+                        value=ast.Call(
+                            func=ast.Name(id="globals", ctx=ast.Load()),
+                            args=[],
+                            keywords=[],
+                        ),
+                        attr="get",
+                        ctx=ast.Load(),
+                    ),
+                    args=[ast.Constant(value=name), base_expr],
+                    keywords=[],
+                ),
+            )
+        ]
+
     def visit_module(self, node: Node) -> WalkResult:
         """Handle ``module Name`` or scoped ``module A::B``.
 
@@ -138,6 +212,9 @@ class _DefinitionStatements:
             self._class_constants.setdefault(leaf, set()).update(
                 self._class_constants.get(name, set())
             )
+            if leaf != name:
+                self._class_includes.setdefault(name, set()).add(leaf)
+                self._class_includes.setdefault(leaf, set()).add(name)
         prev_class_name = self.current_class_name
         self.current_class_name = name
         self._class_name_stack.append(name)
@@ -157,24 +234,8 @@ class _DefinitionStatements:
             body = [ast.Pass()]
 
         base_var_name = f"_base_{name}"
-        assign_base = ast.Assign(
-            targets=[ast.Name(id=base_var_name, ctx=ast.Store())],
-            value=ast.Call(
-                func=ast.Attribute(
-                    value=ast.Call(
-                        func=ast.Name(id="globals", ctx=ast.Load()),
-                        args=[],
-                        keywords=[],
-                    ),
-                    attr="get",
-                    ctx=ast.Load(),
-                ),
-                args=[
-                    ast.Constant(value=name),
-                    ast.Name(id="RubyObject", ctx=ast.Load()),
-                ],
-                keywords=[],
-            ),
+        base_stmts = self._emit_base_assign(
+            name, ast.Name(id="RubyObject", ctx=ast.Load()), prev_class_name
         )
         class_def = ast.ClassDef(
             name=name,
@@ -208,8 +269,8 @@ class _DefinitionStatements:
                     keywords=[],
                 )
             )
-            return [assign_base, class_def, reopen_assign, register_call]
-        return [assign_base, class_def, reopen_assign]
+            return [*base_stmts, class_def, reopen_assign, register_call]
+        return [*base_stmts, class_def, reopen_assign]
 
     def visit_class(self, node: Node) -> WalkResult:
         """Handle ``class Name < Superclass``.
@@ -234,6 +295,12 @@ class _DefinitionStatements:
                 cur = cur.child_by_field_name("scope")
             if cur is not None:
                 scoped_chain.insert(0, self.sanitize_name(self.get_text(cur)))
+
+        if scoped_chain is not None and len(scoped_chain) >= 2:
+            leaf = scoped_chain[-1]
+            if leaf != name:
+                self._class_includes.setdefault(name, set()).add(leaf)
+                self._class_includes.setdefault(leaf, set()).add(name)
 
         prev_class_name = self.current_class_name
         self.current_class_name = name
@@ -278,6 +345,53 @@ class _DefinitionStatements:
                         keywords=[],
                     )
                 )
+            elif prev_class_name and "::" not in sc_text:
+                prev_base = f"_base_{prev_class_name}"
+                bases.append(
+                    ast.BoolOp(
+                        op=ast.Or(),
+                        values=[
+                            ast.Call(
+                                func=ast.Attribute(
+                                    value=ast.Call(
+                                        func=ast.Name(id="locals", ctx=ast.Load()),
+                                        args=[],
+                                        keywords=[],
+                                    ),
+                                    attr="get",
+                                    ctx=ast.Load(),
+                                ),
+                                args=[ast.Constant(value=sc_name)],
+                                keywords=[],
+                            ),
+                            ast.Call(
+                                func=ast.Name(id="getattr", ctx=ast.Load()),
+                                args=[
+                                    ast.Name(id=prev_base, ctx=ast.Load()),
+                                    ast.Constant(value=sc_name),
+                                    ast.Constant(value=None),
+                                ],
+                                keywords=[],
+                            ),
+                            ast.Call(
+                                func=ast.Attribute(
+                                    value=ast.Call(
+                                        func=ast.Name(id="globals", ctx=ast.Load()),
+                                        args=[],
+                                        keywords=[],
+                                    ),
+                                    attr="get",
+                                    ctx=ast.Load(),
+                                ),
+                                args=[
+                                    ast.Constant(value=sc_name),
+                                    ast.Name(id="RubyObject", ctx=ast.Load()),
+                                ],
+                                keywords=[],
+                            ),
+                        ],
+                    )
+                )
             else:
                 bases.append(ast.Name(id=sc_name, ctx=ast.Load()))
             if sc_name and sc_name != name:
@@ -288,23 +402,7 @@ class _DefinitionStatements:
         # reopening, globals().get('X', RubyObject) picks up the prior def.
         base_expr = bases[0] if bases else ast.Name(id="RubyObject", ctx=ast.Load())
         base_var_name = f"_base_{name}"
-
-        assign_base = ast.Assign(
-            targets=[ast.Name(id=base_var_name, ctx=ast.Store())],
-            value=ast.Call(
-                func=ast.Attribute(
-                    value=ast.Call(
-                        func=ast.Name(id="globals", ctx=ast.Load()),
-                        args=[],
-                        keywords=[],
-                    ),
-                    attr="get",
-                    ctx=ast.Load(),
-                ),
-                args=[ast.Constant(value=name), base_expr],
-                keywords=[],
-            ),
-        )
+        base_stmts = self._emit_base_assign(name, base_expr, prev_class_name)
 
         body_node = node.child_by_field_name("body")
         this_body = self._collect_class_constants(body_node, name)
@@ -362,8 +460,8 @@ class _DefinitionStatements:
                     keywords=[],
                 )
             )
-            return [assign_base, class_def, reopen_assign, register_call]
-        return [assign_base, class_def, reopen_assign]
+            return [*base_stmts, class_def, reopen_assign, register_call]
+        return [*base_stmts, class_def, reopen_assign]
 
     def visit_method(self, node: Node) -> ast.FunctionDef:
         """Handle ``def name(params) body end`` and ``def self.name(params) body end``.
@@ -384,19 +482,27 @@ class _DefinitionStatements:
         is_static = False
         if node.type == "singleton_method" or "singleton_class" in self._context_stack:
             is_static = True
+        is_toplevel = self.current_class_name is None and not is_static
 
-        self._context_stack.append("static-method" if is_static else "method")
+        self._context_stack.append(
+            "toplevel-func"
+            if is_toplevel
+            else ("static-method" if is_static else "method")
+        )
         # Track whether a block in this method uses `return` (→ ReturnFromBlock);
         # if so, the body is wrapped in a catching try/except at method close.
         self._method_block_return.append(False)
 
-        args: list[ast.arg] = [ast.arg(arg="self")]
+        args: list[ast.arg] = [] if is_toplevel else [ast.arg(arg="self")]
         local_scope: set[str] = set()
         self._local_scope.append(local_scope)
 
         defaults: list[ast.expr] = []
         deferred_defaults: list[tuple[str, ast.expr]] = []
         vararg: ast.arg | None = None
+        kwonlyargs: list[ast.arg] = []
+        kw_defaults: list[ast.expr | None] = []
+        splat_block_extract: tuple[str, str] | None = None
         params_node = node.child_by_field_name("parameters")
         if params_node:
             for child in params_node.children:
@@ -420,19 +526,22 @@ class _DefinitionStatements:
                     else:
                         defaults.append(p_val)
                 elif child.type == "splat_parameter":
-                    # *args — extract the identifier name (may be unnamed bare *)
+                    # *args or bare unnamed * — extract identifier name or use _anon_args
                     id_node = child.child_by_field_name("name")
                     if id_node is None:
                         for c in child.children:
                             if c.type == "identifier":
                                 id_node = c
                                 break
-                    if id_node is not None:
-                        vname = self.sanitize_name(self.get_text(id_node))
-                        vararg = ast.arg(arg=vname)
-                        local_scope.add(vname)
+                    vname = (
+                        self.sanitize_name(self.get_text(id_node))
+                        if id_node is not None
+                        else "_anon_args"
+                    )
+                    vararg = ast.arg(arg=vname)
+                    local_scope.add(vname)
                 elif child.type == "block_parameter":
-                    # &block — treat as a regular parameter (Python has no &block)
+                    # &block — optional trailing block argument.
                     id_node = child.child_by_field_name("name")
                     if id_node is None:
                         for c in child.children:
@@ -441,7 +550,13 @@ class _DefinitionStatements:
                                 break
                     if id_node is not None:
                         bname = self.sanitize_name(self.get_text(id_node))
-                        args.append(ast.arg(arg=bname))
+                        if vararg is not None:
+                            kwonlyargs.append(ast.arg(arg=bname))
+                            kw_defaults.append(ast.Constant(value=None))
+                            splat_block_extract = (vararg.arg, bname)
+                        else:
+                            args.append(ast.arg(arg=bname))
+                            defaults.append(ast.Constant(value=None))
                         local_scope.add(bname)
 
         body_node = node.child_by_field_name("body")
@@ -452,7 +567,10 @@ class _DefinitionStatements:
         if body_node:
             self._collect_locals(body_node, local_scope)
         method_locals = local_scope - param_names - {"self", "_"}
-        self._current_method_params = [arg.arg for arg in args[1:]]
+        self._current_method_params = [
+            arg.arg for arg in (args if is_toplevel else args[1:])
+        ]
+        self._current_method_vararg = vararg.arg if vararg is not None else None
         self._current_method_name = name
         self._uses_yield = False
         if body_node:
@@ -499,10 +617,125 @@ class _DefinitionStatements:
                 )
             body = prelude + body
 
+        # In Ruby, `*args` is always a mutable `Array` (supports `a[0] = ...`,
+        # `a.shift`, `a.empty?`, etc.). Convert the Python tuple after any `&b` pop.
+        if vararg is not None:
+            body = [
+                ast.Assign(
+                    targets=[ast.Name(id=vararg.arg, ctx=ast.Store())],
+                    value=ast.Call(
+                        func=ast.Name(id="Array", ctx=ast.Load()),
+                        args=[ast.Name(id=vararg.arg, ctx=ast.Load())],
+                        keywords=[],
+                    ),
+                )
+            ] + body
+
+        # If `def foo(*a, &b)`, pop a trailing callable block from `*a` into `b`.
+        if splat_block_extract is not None:
+            vname, bname = splat_block_extract
+            extract_stmt = ast.If(
+                test=ast.BoolOp(
+                    op=ast.And(),
+                    values=[
+                        ast.Compare(
+                            left=ast.Name(id=bname, ctx=ast.Load()),
+                            ops=[ast.Is()],
+                            comparators=[ast.Constant(value=None)],
+                        ),
+                        ast.Name(id=vname, ctx=ast.Load()),
+                        ast.Call(
+                            func=ast.Name(id="_is_block", ctx=ast.Load()),
+                            args=[
+                                ast.Subscript(
+                                    value=ast.Name(id=vname, ctx=ast.Load()),
+                                    slice=ast.Constant(value=-1),
+                                    ctx=ast.Load(),
+                                )
+                            ],
+                            keywords=[],
+                        ),
+                    ],
+                ),
+                body=[
+                    ast.Assign(
+                        targets=[ast.Name(id=bname, ctx=ast.Store())],
+                        value=ast.Subscript(
+                            value=ast.Name(id=vname, ctx=ast.Load()),
+                            slice=ast.Constant(value=-1),
+                            ctx=ast.Load(),
+                        ),
+                    ),
+                    ast.Assign(
+                        targets=[ast.Name(id=vname, ctx=ast.Store())],
+                        value=ast.Subscript(
+                            value=ast.Name(id=vname, ctx=ast.Load()),
+                            slice=ast.Slice(lower=None, upper=ast.Constant(value=-1)),
+                            ctx=ast.Load(),
+                        ),
+                    ),
+                ],
+                orelse=[],
+            )
+            body = [extract_stmt] + body
+
         # If the method uses yield, add _yield_block=None parameter
         if self._uses_yield:
-            args.append(ast.arg(arg="_yield_block"))
-            defaults.append(ast.Constant(value=None))
+            if vararg is not None:
+                kwonlyargs.append(ast.arg(arg="_yield_block"))
+                kw_defaults.append(ast.Constant(value=None))
+                body = [
+                    ast.If(
+                        test=ast.BoolOp(
+                            op=ast.And(),
+                            values=[
+                                ast.Compare(
+                                    left=ast.Name(id="_yield_block", ctx=ast.Load()),
+                                    ops=[ast.Is()],
+                                    comparators=[ast.Constant(value=None)],
+                                ),
+                                ast.Name(id=vararg.arg, ctx=ast.Load()),
+                                ast.Call(
+                                    func=ast.Name(id="_is_block", ctx=ast.Load()),
+                                    args=[
+                                        ast.Subscript(
+                                            value=ast.Name(
+                                                id=vararg.arg, ctx=ast.Load()
+                                            ),
+                                            slice=ast.Constant(value=-1),
+                                            ctx=ast.Load(),
+                                        )
+                                    ],
+                                    keywords=[],
+                                ),
+                            ],
+                        ),
+                        body=[
+                            ast.Assign(
+                                targets=[ast.Name(id="_yield_block", ctx=ast.Store())],
+                                value=ast.Subscript(
+                                    value=ast.Name(id=vararg.arg, ctx=ast.Load()),
+                                    slice=ast.Constant(value=-1),
+                                    ctx=ast.Load(),
+                                ),
+                            ),
+                            ast.Assign(
+                                targets=[ast.Name(id=vararg.arg, ctx=ast.Store())],
+                                value=ast.Subscript(
+                                    value=ast.Name(id=vararg.arg, ctx=ast.Load()),
+                                    slice=ast.Slice(
+                                        lower=None, upper=ast.Constant(value=-1)
+                                    ),
+                                    ctx=ast.Load(),
+                                ),
+                            ),
+                        ],
+                        orelse=[],
+                    )
+                ] + body
+            else:
+                args.append(ast.arg(arg="_yield_block"))
+                defaults.append(ast.Constant(value=None))
             local_scope.add("_yield_block")
 
         if not body:
@@ -627,8 +860,8 @@ class _DefinitionStatements:
                 posonlyargs=[],
                 args=args,
                 vararg=vararg,
-                kwonlyargs=[],
-                kw_defaults=[],
+                kwonlyargs=kwonlyargs,
+                kw_defaults=kw_defaults,
                 defaults=defaults,
             ),
             body=body,
@@ -663,6 +896,13 @@ class _DefinitionStatements:
 
         if self.current_class_name:
             base_var = f"_base_{self.current_class_name}"
+            # Python name-mangles class-body identifiers starting with `__`
+            # (and not ending with `__`) to `_<ClassName>__name`.
+            if old_name.startswith("__") and not old_name.endswith("__"):
+                cls_prefix = self.current_class_name.lstrip("_")
+                lookup_name = f"_{cls_prefix}{old_name}" if cls_prefix else old_name
+            else:
+                lookup_name = old_name
 
             val_locals = ast.Call(
                 func=ast.Attribute(
@@ -672,7 +912,7 @@ class _DefinitionStatements:
                     attr="get",
                     ctx=ast.Load(),
                 ),
-                args=[ast.Constant(value=old_name)],
+                args=[ast.Constant(value=lookup_name)],
                 keywords=[],
             )
 
@@ -680,13 +920,27 @@ class _DefinitionStatements:
                 func=ast.Name(id="getattr", ctx=ast.Load()),
                 args=[
                     ast.Name(id=base_var, ctx=ast.Load()),
-                    ast.Constant(value=old_name),
+                    ast.Constant(value=lookup_name),
                     ast.Constant(value=None),
                 ],
                 keywords=[],
             )
 
-            value = ast.BoolOp(op=ast.Or(), values=[val_locals, val_base])
+            values: list[ast.expr] = [val_locals, val_base]
+            if lookup_name != old_name:
+                values.append(
+                    ast.Call(
+                        func=ast.Name(id="getattr", ctx=ast.Load()),
+                        args=[
+                            ast.Name(id=base_var, ctx=ast.Load()),
+                            ast.Constant(value=old_name),
+                            ast.Constant(value=None),
+                        ],
+                        keywords=[],
+                    )
+                )
+
+            value = ast.BoolOp(op=ast.Or(), values=values)
             return ast.Assign(targets=[t_new], value=value)
         else:
             return ast.Assign(

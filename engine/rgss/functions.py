@@ -129,6 +129,9 @@ def _rubyfy(obj: Any) -> Any:
     from engine.ruby.hash import Hash
     from engine.ruby.string import RubyString
 
+    # rubymarshal's Symbol -> plain str (matches transpiled Ruby :symbol)
+    if isinstance(obj, _marshal_classes.Symbol):
+        return str(obj.name)
     # rubymarshal's RubyString wraps bytes in .text — convert to our RubyString
     if isinstance(obj, _marshal_classes.RubyString):
         raw = obj.__dict__.get("text", b"")

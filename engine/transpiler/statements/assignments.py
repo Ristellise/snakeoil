@@ -54,6 +54,17 @@ class _AssignmentStatements:
             # Unwrap splat: `x, y, z = *arr` → `x, y, z = arr` (Python auto-unpacks)
             if isinstance(value, ast.Starred):
                 value = value.value
+            # Ruby trailing-comma single destructure: `a, = expr` extracts first
+            # element of Array/tuple (or nil if nil/empty), unlike Python `a, = x`.
+            if len(targets) == 1:
+                return ast.Assign(
+                    targets=[targets[0]],
+                    value=ast.Call(
+                        func=ast.Name(id="_ruby_unpack_first", ctx=ast.Load()),
+                        args=[value],
+                        keywords=[],
+                    ),
+                )
             return ast.Assign(
                 targets=[ast.Tuple(elts=targets, ctx=ast.Store())], value=value
             )

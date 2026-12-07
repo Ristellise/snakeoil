@@ -70,7 +70,9 @@ class Sprite(Renderable):
             try:
                 sr = self._rgss_src_rect
                 if sr.width == 0 or sr.height == 0:
-                    self._rgss_src_rect = Rect(0, 0, value.width(), value.height())
+                    object.__setattr__(
+                        self, "_rgss_src_rect", Rect(0, 0, value.width(), value.height())
+                    )
             except AttributeError:
                 pass  # src_rect not set yet (during __init__)
 
