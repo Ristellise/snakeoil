@@ -519,9 +519,10 @@ class _DefinitionStatements:
                         for n in ast.walk(p_val)
                     )
                     local_scope.add(p_name)
-                    if self._contains_self(p_val) or refs_param:
-                        # Ruby evaluates defaults at call time; defer self/param-referencing defaults
-                        defaults.append(ast.Constant(value=None))
+                    if not isinstance(p_val, ast.Constant) or self._contains_self(p_val) or refs_param:
+                        # Ruby evaluates defaults fresh on every call (so `def f(a = [])`
+                        # creates a new Array each call and `def f(x = @y)` reads self).
+                        defaults.append(ast.Name(id="_UNSET", ctx=ast.Load()))
                         deferred_defaults.append((p_name, p_val))
                     else:
                         defaults.append(p_val)
@@ -604,7 +605,7 @@ class _DefinitionStatements:
                         test=ast.Compare(
                             left=ast.Name(id=p_name, ctx=ast.Load()),
                             ops=[ast.Is()],
-                            comparators=[ast.Constant(value=None)],
+                            comparators=[ast.Name(id="_UNSET", ctx=ast.Load())],
                         ),
                         body=[
                             ast.Assign(

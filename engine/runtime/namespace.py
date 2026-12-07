@@ -12,6 +12,8 @@ import re as _re
 import types as _types
 from typing import Any
 
+_UNSET = object()
+
 
 def _ruby_exit(status: Any = 0) -> None:
     """Ruby ``Kernel#exit`` — raises ``RubySystemExit`` (with ``#status`` / ``#success?``)."""
@@ -194,6 +196,7 @@ def build_script_namespace(*, include_rgss: bool = True) -> dict[str, Any]:
         "_DeferredSelfNew": ruby._DeferredSelfNew,
         "_reopen_class": ruby._reopen_class,
         "_is_block": _is_block,
+        "_UNSET": _UNSET,
         "instance_eval": ruby.instance_eval,
         "class_eval": ruby.class_eval,
         "module_eval": ruby.module_eval,
