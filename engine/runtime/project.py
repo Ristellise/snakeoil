@@ -82,6 +82,61 @@ def extract_scripts_from_bytes(raw_bytes: bytes, output_dir: str) -> int:
     return count
 
 
+def detect_unsupported_rgss(game_dir: str) -> str | None:
+    """Return a human-readable engine name if *game_dir* is RPG Maker XP (RGSS1) or VX (RGSS2)."""
+    if not game_dir or not os.path.isdir(game_dir):
+        return None
+
+    # 1. Inspect Game.ini (case-insensitive filename lookup).
+    ini_path = None
+    try:
+        for entry in os.listdir(game_dir):
+            if entry.lower() == "game.ini":
+                ini_path = os.path.join(game_dir, entry)
+                break
+    except OSError:
+        return None
+
+    if ini_path and os.path.isfile(ini_path):
+        try:
+            with open(ini_path, encoding="utf-8", errors="replace") as f:
+                text = f.read().lower()
+            if "rgss3" in text or ".rvdata2" in text:
+                return None
+            if "rgss1" in text or ".rxdata" in text:
+                return "RPG Maker XP (RGSS1)"
+            if "rgss2" in text or ".rvdata" in text:
+                return "RPG Maker VX (RGSS2)"
+        except OSError:
+            pass
+
+    # 2. Fall back to project / archive / Data file extensions.
+    try:
+        top = {e.lower() for e in os.listdir(game_dir)}
+    except OSError:
+        return None
+    if any(e.endswith((".rgss3a", ".rvproj2")) for e in top):
+        return None
+    if any(e.endswith((".rgssad", ".rxproj")) for e in top):
+        return "RPG Maker XP (RGSS1)"
+    if any(e.endswith((".rgss2a", ".rvproj")) for e in top):
+        return "RPG Maker VX (RGSS2)"
+
+    data_dir = os.path.join(game_dir, "Data")
+    if os.path.isdir(data_dir):
+        try:
+            dfiles = {e.lower() for e in os.listdir(data_dir)}
+        except OSError:
+            dfiles = set()
+        if "scripts.rvdata2" in dfiles:
+            return None
+        if "scripts.rxdata" in dfiles:
+            return "RPG Maker XP (RGSS1)"
+        if "scripts.rvdata" in dfiles:
+            return "RPG Maker VX (RGSS2)"
+    return None
+
+
 def prepare_game_scripts(game_dir: str, rebuild: bool = False, explicit_game: bool = False) -> str:
     """Ensure transpiled ``.py`` scripts exist for *game_dir* and return their directory.
 
@@ -104,6 +159,15 @@ def prepare_game_scripts(game_dir: str, rebuild: bool = False, explicit_game: bo
 
     if not game_dir:
         return "game_data"
+
+    unsupported = detect_unsupported_rgss(game_dir)
+    if unsupported is not None:
+        print(
+            f"[SnakeOil] Unsupported engine detected: {unsupported} ({game_dir}).\n"
+            f"[SnakeOil] SnakeOil currently supports RPG Maker VX Ace (RGSS3 / .rvdata2) games only.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     # If the user passed the default test game and ./game_data exists, use it unless --rebuild
     default_games = discover_games()
