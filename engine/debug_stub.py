@@ -27,12 +27,13 @@ from pathlib import Path
 from typing import Any
 
 _LOG_PATH = Path("debug_stub.log")
-_enabled = True
+_enabled = bool(int(__import__("os").environ.get("SNAKEOIL_STUB_LOG", "0")))
 
 
 def reset_log() -> None:
-    """Truncate the stub log. Called once at engine startup."""
-    _LOG_PATH.write_text("", encoding="utf-8")
+    """Truncate the stub log when ``SNAKEOIL_STUB_LOG=1`` is enabled."""
+    if _enabled:
+        _LOG_PATH.write_text("", encoding="utf-8")
 
 
 def _log_call(name: str, args: tuple, kwargs: dict) -> None:

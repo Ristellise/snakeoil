@@ -32,11 +32,17 @@ _LOG_STRINGS = [
 ]
 
 def start_log() -> None:
-    """Begin a fresh crash log with a timestamped header."""
+    """Reset crash-log session state (crash logs are created lazily only on error)."""
     global _started
-    _started = True
-    with open(LOG_PATH, "w", encoding="utf-8") as f:
-        f.write(f"=== SnakeOil crash log — {datetime.now():%Y-%m-%d %H:%M:%S} ===\n")
+    _started = False
+
+
+def _ensure_log_started() -> None:
+    global _started
+    if not _started:
+        _started = True
+        with open(LOG_PATH, "w", encoding="utf-8") as f:
+            f.write(f"=== SnakeOil crash log — {datetime.now():%Y-%m-%d %H:%M:%S} ===\n")
 
 
 def _safe_repr(value: Any) -> str:
@@ -170,8 +176,7 @@ def log_exception(
         with open(log_path, "w", encoding="utf-8") as f:
             f.write(header + entry)
     else:
-        if not _started:
-            start_log()
+        _ensure_log_started()
         with open(LOG_PATH, "a", encoding="utf-8") as f:
             f.write(entry)
     if to_stderr:
@@ -180,8 +185,7 @@ def log_exception(
 
 def log_message(msg: str, *, to_stderr: bool = False) -> None:
     """Log a plain message line."""
-    if not _started:
-        start_log()
+    _ensure_log_started()
     line = f"[{datetime.now():%H:%M:%S}] {msg}\n"
     with open(LOG_PATH, "a", encoding="utf-8") as f:
         f.write(line)

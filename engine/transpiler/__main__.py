@@ -17,18 +17,25 @@ from . import SnakeOilTranspiler
 _logger = logging.getLogger("snakeoil.transpiler")
 
 
-def _setup_logging() -> None:
-    """Configure logging: full DEBUG to ``transpile.log``, warnings to stderr."""
+def _setup_logging(log_path: str | None = None) -> None:
+    """Configure logging: optional DEBUG file + warnings/errors to stderr."""
     logger = logging.getLogger("snakeoil.transpiler")
+    for h in list(logger.handlers):
+        logger.removeHandler(h)
+        try:
+            h.close()
+        except Exception:
+            pass
     logger.setLevel(logging.DEBUG)
 
-    # File handler: everything (the "transpile log").
-    fh = logging.FileHandler("transpile.log", mode="w", encoding="utf-8")
-    fh.setLevel(logging.DEBUG)
-    fh.setFormatter(
-        logging.Formatter("%(asctime)s %(levelname)-7s %(message)s")
-    )
-    logger.addHandler(fh)
+    if log_path:
+        os.makedirs(os.path.dirname(os.path.abspath(log_path)), exist_ok=True)
+        fh = logging.FileHandler(log_path, mode="w", encoding="utf-8")
+        fh.setLevel(logging.DEBUG)
+        fh.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)-7s %(message)s")
+        )
+        logger.addHandler(fh)
 
     # Stream handler: warnings/errors to stderr (level overridable via env).
     sh = logging.StreamHandler()
@@ -44,7 +51,13 @@ def transpile_directory(
 
     Returns the number of transpiled files.
     """
-    _setup_logging()
+    parent = os.path.dirname(os.path.abspath(output_dir))
+    log_file = (
+        os.path.join(parent, "transpile.log")
+        if os.path.basename(parent) == ".snakeoil"
+        else None
+    )
+    _setup_logging(log_file)
     t = SnakeOilTranspiler()
     os.makedirs(scripts_dir, exist_ok=True)
     os.makedirs(output_dir, exist_ok=True)
