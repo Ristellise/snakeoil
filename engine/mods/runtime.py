@@ -1,4 +1,4 @@
-"""Runtime interactive mods: `turbo` (Tab/F5), `zoom` (-/=/0/wheel), `xray` (F8)."""
+"""Runtime interactive mods: `turbo` (Tab/F4), `zoom` (-/=/0/wheel), `xray` (F10)."""
 
 from __future__ import annotations
 
@@ -29,12 +29,13 @@ def is_xray_active() -> bool:
 
 
 def handle_sdl_event(event: Any) -> None:
-    """Process mod hotkeys (`Tab`, `F5`, `-`, `=`, `0`, mouse wheel, `F8`) on SDL events."""
+    """Process mod hotkeys (`Tab`, `F4`, `-`, `=`, `0`, mouse wheel, `F10`) on SDL events."""
     global _turbo_toggled, _turbo_held, _zoom_index, _xray_active
 
     if event.type == sdl2.SDL_KEYDOWN:
         sym = event.key.keysym.sym
         repeat = bool(event.key.repeat)
+        alt_held = bool(event.key.keysym.mod & sdl2.KMOD_ALT)
         if sym == sdl2.SDLK_F3 and not repeat:
             from engine.core import debug_hud
 
@@ -42,7 +43,7 @@ def handle_sdl_event(event: Any) -> None:
         if enabled("turbo"):
             if sym == sdl2.SDLK_TAB:
                 _turbo_held = True
-            elif sym == sdl2.SDLK_F5 and not repeat:
+            elif sym == sdl2.SDLK_F4 and not alt_held and not repeat:
                 _turbo_toggled = not _turbo_toggled
                 print(
                     f"[Mods] Turbo {'ON' if _turbo_toggled else 'OFF'}",
@@ -58,11 +59,10 @@ def handle_sdl_event(event: Any) -> None:
             elif sym in (sdl2.SDLK_0, sdl2.SDLK_KP_0):
                 _zoom_index = 2
                 print("[Mods] Zoom reset: 1.00x", file=sys.stderr)
-        if enabled("xray") and sym == sdl2.SDLK_F8 and not repeat:
+        if enabled("xray") and sym == sdl2.SDLK_F10 and not repeat:
             _xray_active = not _xray_active
             print(f"[Mods] X-Ray {'ON' if _xray_active else 'OFF'}", file=sys.stderr)
         if enabled("upscale") and not repeat:
-            alt_held = bool(event.key.keysym.mod & sdl2.KMOD_ALT)
             if sym == sdl2.SDLK_F11 or (sym == sdl2.SDLK_RETURN and alt_held):
                 from engine.core import _state
 

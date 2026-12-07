@@ -10,10 +10,10 @@ MOD_SPECS: dict[str, str] = {
     "ao": "Directionally extended (+5px) & Dual-Kawase-softened shadow masks + wall-base AO (default)",
     "shadows": "MV-style elliptical foot shadows under map characters, NPCs, and battle enemies (default)",
     "upscale": "Sharp Bilinear (antialiased Nearest Neighbor) high-DPI window upscaling + F11 fullscreen (default)",
-    "turbo": "Fast-forward gameplay while holding Tab or toggling F5 (default)",
+    "turbo": "Fast-forward gameplay while holding Tab or toggling F4 (default)",
     "zoom": "Live map camera zoom with - / = / 0 or mouse wheel (default)",
     "bloom": "Subtle high-threshold Dual Kawase highlight glow (opt-in)",
-    "xray": "Toggleable passability & event trigger overlay with F8 (opt-in)",
+    "xray": "Toggleable passability & event trigger overlay with F10 (opt-in)",
 }
 
 DEFAULT_MODS: tuple[str, ...] = ("ao", "shadows", "upscale", "turbo", "zoom")
