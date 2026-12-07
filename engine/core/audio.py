@@ -277,19 +277,20 @@ def init() -> None:
     want_null = driver_env in ("dummy", "null")
 
     backend = Soloud.NULLDRIVER if want_null else Soloud.AUTO
-    err = sl.init(Soloud.CLIP_ROUNDOFF, backend)
+    err = sl.init(Soloud.CLIP_ROUNDOFF, backend, 48000)
     if err != 0 and backend != Soloud.NULLDRIVER:
         print(
             f"[Audio] Urusai audio init failed (code {err}); falling back to null driver",
             file=sys.stderr,
         )
-        err = sl.init(Soloud.CLIP_ROUNDOFF, Soloud.NULLDRIVER)
+        err = sl.init(Soloud.CLIP_ROUNDOFF, Soloud.NULLDRIVER, 48000)
 
     if err != 0:
         print(f"[Audio] Urusai init failed (code {err})", file=sys.stderr)
         sl.close()
         return
 
+    sl.set_main_resampler(Soloud.RESAMPLER_CATMULLROM)
     sl.set_global_volume(_db_to_linear(_MASTER_VOLUME_DB))
     _soloud = sl
     _initialized = True
