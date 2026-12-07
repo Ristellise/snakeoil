@@ -386,21 +386,13 @@ class _CallExpressions:
             if (
                 in_method
                 and method_node is not None
-                and method_node.type == "identifier"
+                and method_node.type in ("identifier", "constant")
                 and method_text not in _CALL_GLOBAL_FUNCS
             ):
-                recv_expr = ast.Name(id="self", ctx=ast.Load())
-            elif (
-                in_method
-                and method_node is not None
-                and method_node.type == "constant"
-                and method_text not in _CALL_GLOBAL_FUNCS
-                and self.current_class_name
-                and self._is_class_constant(self.current_class_name, method)
-            ):
-                # Uppercase alias/method (e.g. ``alias MINTO_init
-                # initialize``) called bare — route to self.method() so it
-                # resolves as a class attribute (bound method), not a global.
+                # In Ruby, bare `Foo(...)` inside a method is always a method
+                # call on `self` (Ruby classes are never called directly as
+                # `Foo()`, only via `Foo.new`), except for Kernel conversion
+                # builtins in `_CALL_GLOBAL_FUNCS` (Array, Integer, Rational...).
                 recv_expr = ast.Name(id="self", ctx=ast.Load())
             else:
                 recv_expr = None
