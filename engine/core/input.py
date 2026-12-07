@@ -10,7 +10,6 @@ state. ``Input.dir4`` / ``Input.dir8`` return numpad-style direction codes.
 
 from __future__ import annotations
 
-import sys
 from collections import UserString
 from typing import Any
 
@@ -319,7 +318,9 @@ class Input(metaclass=RubyClassMeta):
             # Still pump SDL2 events for window close
             for event in sdl2.ext.get_events():
                 if event.type == sdl2.SDL_QUIT:
-                    sys.exit(0)
+                    from engine.ruby.exceptions import RubySystemExit
+
+                    raise RubySystemExit(0)
             return
 
         if _user32 is not None:
@@ -334,7 +335,9 @@ class Input(metaclass=RubyClassMeta):
             has_mods = bool(mods.active_mods())
             for event in sdl2.ext.get_events():
                 if event.type == sdl2.SDL_QUIT:
-                    sys.exit(0)
+                    from engine.ruby.exceptions import RubySystemExit
+
+                    raise RubySystemExit(0)
                 if has_mods:
                     handle_sdl_event(event)
             return
@@ -354,7 +357,9 @@ class Input(metaclass=RubyClassMeta):
         frame_keydown_codes: set[int] = set()
         for event in events:
             if event.type == sdl2.SDL_QUIT:
-                sys.exit(0)
+                from engine.ruby.exceptions import RubySystemExit
+
+                raise RubySystemExit(0)
             if has_mods:
                 handle_sdl_event(event)
             if event.type == sdl2.SDL_KEYDOWN:

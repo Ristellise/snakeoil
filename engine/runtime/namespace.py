@@ -13,6 +13,19 @@ import types as _types
 from typing import Any
 
 
+def _ruby_exit(status: Any = 0) -> None:
+    """Ruby ``Kernel#exit`` — raises ``RubySystemExit`` (with ``#status`` / ``#success?``)."""
+    from engine.ruby.exceptions import RubySystemExit
+
+    if status is True:
+        code: Any = 0
+    elif status is False:
+        code = 1
+    else:
+        code = status
+    raise RubySystemExit(code)
+
+
 def build_script_namespace(*, include_rgss: bool = True) -> dict[str, Any]:
     """Build an execution namespace for transpiled Ruby code.
 
@@ -79,7 +92,8 @@ def build_script_namespace(*, include_rgss: bool = True) -> dict[str, Any]:
         "EOFError": ruby.EOFError,
         "NameError": ruby.NameError,
         "SyntaxError": ruby.SyntaxError,
-        "SystemExit": ruby.SystemExit,
+        "SystemExit": ruby.RubySystemExit,
+        "exit": _ruby_exit,
         "Errno": ruby.Errno,
         # --- Core Ruby classes, modules & constants ---
         "TOPLEVEL_BINDING": ruby.TOPLEVEL_BINDING,
