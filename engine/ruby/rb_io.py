@@ -269,7 +269,7 @@ class File(metaclass=RubyClassMeta):
             return RubyString(raw.decode("latin-1"))
 
     @_classmethod(prior=read)
-    def read(cls: Any, *args: Any) -> Any:  # noqa: F811
+    def read(cls: Any, *args: Any) -> Any:
         """Ruby ``File.read(path)`` (class method)."""
         from engine.ruby.string import RubyString
 
@@ -292,7 +292,7 @@ class File(metaclass=RubyClassMeta):
         return fp.write(raw)
 
     @_classmethod(prior=write)
-    def write(cls: Any, *args: Any) -> int:  # noqa: F811
+    def write(cls: Any, *args: Any) -> int:
         """Ruby ``File.write(path, data)`` (class method)."""
         if len(args) < 2:
             return 0

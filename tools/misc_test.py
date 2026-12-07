@@ -109,7 +109,7 @@ class BeginUntilWithCaseBody(unittest.TestCase):
             try:
                 exec(out, ns)
                 result["ok"] = True
-            except BaseException as exc:  # noqa: BLE001
+            except BaseException as exc:
                 result["exc"] = exc
 
         t = threading.Thread(target=run, daemon=True)
@@ -885,7 +885,7 @@ class RpgPhase2AndFileIO(unittest.TestCase):
             self.assertEqual(startup_rand_tas, startup_rand_live)
 
             tas_frames: list[tuple] = []
-            for f in range(65):
+            for _f in range(65):
                 player.update()
                 tas_frames.append(_snapshot())
 

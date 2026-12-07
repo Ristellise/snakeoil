@@ -25,6 +25,8 @@ Key lifecycle guarantees:
   so it unwinds and exits cleanly.
 """
 
+from __future__ import annotations
+
 import gc
 import sys
 import threading

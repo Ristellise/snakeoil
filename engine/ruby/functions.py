@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from ..core.block_iter import BreakFromBlock, NextFromBlock
-from .numeric_ops import _ruby_div, _ruby_truthy  # noqa: F401
+from .numeric_ops import _ruby_div, _ruby_truthy
 
 _POS_SPRINTF_RE = re.compile(r"%(\d+)\$([-+ #0]*\d*(?:\.\d+)?[diouxXeEfFgGaAcsp])")
 
