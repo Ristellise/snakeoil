@@ -171,7 +171,9 @@ def _load_stream(filename: str) -> tuple[str, WavStream] | None:
     key, path, data = resolved
     stream = WavStream()
     if path is not None:
-        err = stream.load(path)
+        # Load compressed file into RAM once so the real-time audio thread never
+        # stalls on disk I/O while scripts preload textures from disk/archive.
+        err = stream.load_to_mem(path)
     else:
         assert data is not None
         err = stream.load_mem(data, len(data), True, False)
