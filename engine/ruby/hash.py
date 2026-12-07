@@ -278,6 +278,55 @@ class Hash(dict):
 
     detect = find
 
+    def all(self, func: Callable[..., Any] | None = None) -> bool:
+        """Ruby ``Enumerable#all?`` on Hash."""
+        from .functions import _ruby_truthy
+
+        if func is None:
+            return True
+        try:
+            for k, v in list(self.items()):
+                try:
+                    try:
+                        matched = func(k, v)
+                    except TypeError:
+                        matched = func(Array([k, v]))
+                except NextFromBlock as e:
+                    matched = e.value
+                if not _ruby_truthy(matched):
+                    return False
+        except BreakFromBlock as e:
+            return bool(_ruby_truthy(e.value))
+        return True
+
+    def none(self, func: Callable[..., Any] | None = None) -> bool:
+        """Ruby ``Enumerable#none?`` on Hash."""
+        return not self.any(func)
+
+    def one(self, func: Callable[..., Any] | None = None) -> bool:
+        """Ruby ``Enumerable#one?`` on Hash."""
+        from .functions import _ruby_truthy
+
+        if func is None:
+            return len(self) == 1
+        count = 0
+        try:
+            for k, v in list(self.items()):
+                try:
+                    try:
+                        matched = func(k, v)
+                    except TypeError:
+                        matched = func(Array([k, v]))
+                except NextFromBlock as e:
+                    matched = e.value
+                if _ruby_truthy(matched):
+                    count += 1
+                    if count > 1:
+                        return False
+        except BreakFromBlock as e:
+            return bool(_ruby_truthy(e.value))
+        return count == 1
+
     def any(self, func: Callable[..., Any] | None = None) -> bool:
         """Ruby ``Hash#any?`` — True if any entry exists or matches block."""
         from .functions import _ruby_truthy
