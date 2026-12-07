@@ -1,0 +1,3 @@
+[submodule "native/urusai"]
+	path = native/urusai
+	url = https://github.com/Ristellise/urusai.git
